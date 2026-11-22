@@ -3,11 +3,18 @@
 
 批准只表示 Agent 产物通过流程审核，不代表产物中的实验事实、
 科学主张或临床结论自动成为正式业务事实。
+
+v0.8.3 (Step 4C) 变更：
+- 构造器新增 plan_repository / audit_integrity_service
+- APPROVED 分支最前面调用 audit_integrity_service.require_for_publish，
+  校验失败直接抛 AUDIT_INCOMPLETE，artifact 与 task 状态均不推进
+  （满足 PRD 3.2 验证条件 9：审计失败时禁止发布结果）
 """
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from .approval_service import ApprovalService
+from .audit_integrity_service import AuditIntegrityService
 from .errors import AgentError, AgentErrorCode
 from .models import (
     ApprovalDecision,
@@ -17,6 +24,7 @@ from .models import (
 )
 from .repositories import (
     AgentArtifactRepository,
+    AgentPlanRepository,
     AgentTaskRepository,
 )
 
@@ -30,16 +38,20 @@ class AgentResultReviewService:
         self,
         *,
         task_repository: AgentTaskRepository,
+        plan_repository: AgentPlanRepository,          # ★ Step 4C 新增
         artifact_repository: AgentArtifactRepository,
         approval_service: ApprovalService,
         task_service,
         audit_writer: Callable[..., str],
+        audit_integrity_service: AuditIntegrityService, # ★ Step 4C 新增
     ) -> None:
         self.task_repository = task_repository
+        self.plan_repository = plan_repository
         self.artifact_repository = artifact_repository
         self.approval_service = approval_service
         self.task_service = task_service
         self.audit_writer = audit_writer
+        self.audit_integrity_service = audit_integrity_service
 
     def request_review(
         self,
@@ -124,6 +136,19 @@ class AgentResultReviewService:
         )
 
         if decision == ApprovalDecision.APPROVED:
+            # ★ Step 4C 新增：审计完整性闸门（PRD 3.2 验证条件 9）
+            #   放在 artifact.status 变更之前，校验失败不推进任何状态
+            plan = (
+                self.plan_repository.get(task.current_plan_id)
+                if task.current_plan_id else None
+            )
+            self.audit_integrity_service.require_for_publish(
+                task=task,
+                plan=plan,
+                artifact=artifact,
+                correlation_id=task.correlation_id,
+            )
+
             artifact.status = ArtifactStatus.APPROVED
             artifact.reviewed_by = reviewer_id
             artifact.reviewed_at = _utc_now_iso()

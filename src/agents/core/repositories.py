@@ -8,9 +8,10 @@ from typing import Dict, List, Optional
 from .errors import AgentError, AgentErrorCode
 from .models import (
     AgentApproval, AgentArtifact, AgentIntervention, AgentPlan, AgentStep,
-    AgentTask, ApprovalStatus, ArtifactStatus, ContextSnapshot, ContextStatus,
+    AgentTask, AgentToolCall, ApprovalStatus, ArtifactStatus, ContextSnapshot, ContextStatus,
     TaskStatus,
 )
+
 from .state_machine import AgentTaskStateMachine
 
 class AgentTaskRepository(ABC):
@@ -70,6 +71,18 @@ class ContextSnapshotRepository(ABC):
     def create(self, snapshot: ContextSnapshot) -> ContextSnapshot: raise NotImplementedError
     @abstractmethod
     def get(self, context_snapshot_id: str) -> Optional[ContextSnapshot]: raise NotImplementedError
+
+class AgentToolCallRepository(ABC):
+    @abstractmethod
+    def create(self, tool_call: AgentToolCall) -> AgentToolCall: raise NotImplementedError
+    @abstractmethod
+    def get(self, tool_call_id: str) -> Optional[AgentToolCall]: raise NotImplementedError
+    @abstractmethod
+    def save(self, tool_call: AgentToolCall) -> AgentToolCall: raise NotImplementedError
+    @abstractmethod
+    def list_for_task(self, task_id: str) -> List[AgentToolCall]: raise NotImplementedError
+    @abstractmethod
+    def list_for_step(self, step_id: str) -> List[AgentToolCall]: raise NotImplementedError
 
 # ============================================================
 # 内存实现
@@ -237,3 +250,46 @@ class InMemoryContextSnapshotRepository(ContextSnapshotRepository):
         with self._lock:
             item = self._records.get(context_snapshot_id)
             return deepcopy(item) if item else None
+
+class InMemoryAgentToolCallRepository(AgentToolCallRepository):
+    def __init__(self) -> None:
+        self._records: Dict[str, AgentToolCall] = {}
+        self._lock = RLock()
+
+    def create(self, tool_call: AgentToolCall) -> AgentToolCall:
+        with self._lock:
+            if tool_call.tool_call_id in self._records:
+                raise AgentError(AgentErrorCode.DUPLICATE_OPERATION, f"ToolCall 已存在: {tool_call.tool_call_id}")
+            self._records[tool_call.tool_call_id] = deepcopy(tool_call)
+            return deepcopy(tool_call)
+
+    def get(self, tool_call_id: str) -> Optional[AgentToolCall]:
+        with self._lock:
+            r = self._records.get(tool_call_id)
+            return deepcopy(r) if r else None
+
+    def save(self, tool_call: AgentToolCall) -> AgentToolCall:
+        with self._lock:
+            current = self._records.get(tool_call.tool_call_id)
+            if current is None:
+                raise AgentError(AgentErrorCode.TOOL_OUTPUT_INVALID, f"ToolCall 不存在: {tool_call.tool_call_id}")
+            if tool_call.record_version != current.record_version:
+                raise AgentError(AgentErrorCode.CONCURRENT_UPDATE, "ToolCall 版本已变化")
+            updated = deepcopy(tool_call)
+            updated.record_version += 1
+            self._records[tool_call.tool_call_id] = updated
+            return deepcopy(updated)
+
+    def list_for_task(self, task_id: str) -> List[AgentToolCall]:
+        with self._lock:
+            return sorted(
+                [deepcopy(x) for x in self._records.values() if x.task_id == task_id],
+                key=lambda x: x.started_at,
+            )
+
+    def list_for_step(self, step_id: str) -> List[AgentToolCall]:
+        with self._lock:
+            return sorted(
+                [deepcopy(x) for x in self._records.values() if x.step_id == step_id],
+                key=lambda x: x.started_at,
+            )

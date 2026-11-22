@@ -1,12 +1,11 @@
 # src/agents/core/runtime.py
 """Agent 运行时服务装配。"""
 from typing import Optional
-
 from config import Config, get_driver
 from src.shared.audit_service import write_audit_event
-
 from .approval_expiry_service import ApprovalExpiryService
 from .approval_service import ApprovalService
+from .audit_integrity_service import AuditIntegrityService
 from .artifact_revision_service import ArtifactRevisionService
 from .artifact_service import AgentArtifactService
 from .audit_adapter import Neo4jAuditWriter
@@ -15,12 +14,13 @@ from .execution_service import AgentExecutionService
 from .intelligence_i1_service import IntelligenceI1Service
 from .intervention_service import AgentInterventionService
 from .models import Domain, RiskLevel
+from .model_admission_service import ModelAdmissionService
 from .neo4j_command_service import Neo4jAgentCommandService
 from .neo4j_repositories import (
     Neo4jAgentApprovalRepository, Neo4jAgentArtifactRepository,
     Neo4jAgentInterventionRepository, Neo4jAgentPlanRepository,
     Neo4jAgentStepRepository, Neo4jAgentTaskRepository,
-    Neo4jContextSnapshotRepository,
+    Neo4jAgentToolCallRepository, Neo4jContextSnapshotRepository,
 )
 from .permission_service import PermissionService
 from .registry import ToolDefinition, ToolRegistry
@@ -42,21 +42,22 @@ def _query_runner(cypher: str, **params):
     with get_driver().session(database=database) as session:
         return [dict(record) for record in session.run(cypher, **params)]
 
+
 def _enabled() -> bool:
     return bool(getattr(Config, "AGENT_VALIDATION_ENABLED", False))
 
+
 def _schema_version() -> str:
     return str(getattr(Config, "CURRENT_SCHEMA_VERSION", "0.8.0"))
+
 
 class AgentRuntime:
     def __init__(self) -> None:
         if not _enabled():
             raise RuntimeError("Agent 验证功能未启用：请设置 AGENT_VALIDATION_ENABLED=true")
-
         driver = get_driver()
         self.driver = driver
         database = getattr(Config, "NEO4J_DATABASE", None)
-
         self.audit_writer = Neo4jAuditWriter(driver=driver, write_function=write_audit_event)
         self.command_service = Neo4jAgentCommandService(driver, database=database)
 
@@ -68,9 +69,11 @@ class AgentRuntime:
         self.approval_repository = Neo4jAgentApprovalRepository(driver)
         self.intervention_repository = Neo4jAgentInterventionRepository(driver)
         self.context_repository = Neo4jContextSnapshotRepository(driver)
+        self.tool_call_repository = Neo4jAgentToolCallRepository(driver)
 
         # 基础服务
         self.permission_service = PermissionService()
+        self.admission_service = ModelAdmissionService()
         self.context_service = ContextService()
         self.approval_service = ApprovalService(self.approval_repository, audit_writer=self.audit_writer)
         self.approval_expiry_service = ApprovalExpiryService(repository=self.approval_repository, audit_writer=self.audit_writer)
@@ -80,11 +83,19 @@ class AgentRuntime:
         )
         self.artifact_service = AgentArtifactService(repository=self.artifact_repository, audit_writer=self.audit_writer)
 
-        # 工具
+        # 工具实例
         self.batch_tool = BatchCompletenessTool(query_runner=_query_runner)
         self.i1_brief_tool = PeriodicIntelligenceBriefTool(query_runner=_query_runner)
-        self.s2_draft_tool = EvidencePackageDraftTool(query_runner=_query_runner) # ★ 新增 S2 工具
+        self.s2_draft_tool = EvidencePackageDraftTool(query_runner=_query_runner)
 
+        # ✅ 新增：将工具实例组装成字典，供 execution_service 使用
+        self.tools = {
+            self.batch_tool.tool_id: self.batch_tool,
+            self.i1_brief_tool.tool_id: self.i1_brief_tool,
+            self.s2_draft_tool.tool_id: self.s2_draft_tool,
+        }
+
+        # 注册工具定义
         scientific_definition = ToolDefinition(
             tool_id=self.batch_tool.tool_id, name="实验批次完整性检查", domain=Domain.SCIENTIFIC,
             version=self.batch_tool.version, description="只读完整性检查", access_mode="read",
@@ -103,7 +114,7 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.intelligence_read_tools:PeriodicIntelligenceBriefTool",
             permission_resource="IntelligenceBriefDraft", permission_action="create",
         )
-        s2_definition = ToolDefinition( # ★ 新增 S2 注册
+        s2_definition = ToolDefinition(
             tool_id=self.s2_draft_tool.tool_id, name="生成证据包草稿", domain=Domain.SCIENTIFIC,
             version=self.s2_draft_tool.version, description="检索相关实验和来源，组装证据包草稿", access_mode="candidate_write",
             allowed_object_types=frozenset({"Phage", "HostStrain", "LysisAssay", "SourceArtifact"}),
@@ -114,19 +125,42 @@ class AgentRuntime:
         )
         self.tool_registry = ToolRegistry(version="0.3", tools=[scientific_definition, intelligence_definition, s2_definition])
 
-        # 执行器
+        # 先初始化 audit_integrity_service，再给 result_review_service 使用，修复顺序错误
+        self.timeline_service = AgentTimelineService(driver, database=database)
+        self.audit_integrity_service = AuditIntegrityService(
+            timeline_service=self.timeline_service,
+            tool_call_repository=self.tool_call_repository,
+            context_repository=self.context_repository,
+        )
+
+        # ✅ 修复：补上 tools=self.tools 参数
         self.execution_service = AgentExecutionService(
-            task_repository=self.task_repository, plan_repository=self.plan_repository, step_repository=self.step_repository,
-            context_repository=self.context_repository, artifact_repository=self.artifact_repository, artifact_service=self.artifact_service,
-            permission_service=self.permission_service, context_service=self.context_service, tool_registry=self.tool_registry,
-            tools={self.batch_tool.tool_id: self.batch_tool, self.i1_brief_tool.tool_id: self.i1_brief_tool, self.s2_draft_tool.tool_id: self.s2_draft_tool},
-            audit_writer=self.audit_writer, task_service=self.task_service,
+            task_repository=self.task_repository,
+            plan_repository=self.plan_repository,
+            step_repository=self.step_repository,
+            context_repository=self.context_repository,
+            artifact_repository=self.artifact_repository,
+            artifact_service=self.artifact_service,
+            permission_service=self.permission_service,
+            context_service=self.context_service,
+            tool_registry=self.tool_registry,
+            tools=self.tools,  # 🌟 新增这一行
+            admission_service=self.admission_service,
+            audit_writer=self.audit_writer,
+            tool_call_repository=self.tool_call_repository,
+            task_service=self.task_service,
         )
 
         self.result_review_service = AgentResultReviewService(
-            task_repository=self.task_repository, artifact_repository=self.artifact_repository,
-            approval_service=self.approval_service, task_service=self.task_service, audit_writer=self.audit_writer,
+            task_repository=self.task_repository,
+            plan_repository=self.plan_repository,
+            artifact_repository=self.artifact_repository,
+            approval_service=self.approval_service,
+            task_service=self.task_service,
+            audit_writer=self.audit_writer,
+            audit_integrity_service=self.audit_integrity_service,
         )
+
         self.replan_service = AgentReplanService(
             task_repository=self.task_repository, plan_repository=self.plan_repository,
             task_service=self.task_service, audit_writer=self.audit_writer,
@@ -144,16 +178,16 @@ class AgentRuntime:
             task_repository=self.task_repository, step_repository=self.step_repository, artifact_repository=self.artifact_repository,
             artifact_service=self.artifact_service, task_service=self.task_service, execution_service=self.execution_service, audit_writer=self.audit_writer,
         )
-        self.timeline_service = AgentTimelineService(driver, database=database)
 
-        # 固定模板
+        # 业务服务
         self.s1_service = ScientificS1Service(self)
-        self.s2_service = ScientificS2Service(self) # ★ 注入 S2 服务
+        self.s2_service = ScientificS2Service(self)
         self.i1_service = IntelligenceI1Service(self)
-
         self.schema_version = _schema_version()
 
+
 _runtime: Optional[AgentRuntime] = None
+
 
 def get_agent_runtime() -> AgentRuntime:
     global _runtime

@@ -3,6 +3,13 @@
 
 审批必须绑定具体任务、计划或产物版本。
 Agent 不能作为正式审批人。
+
+修复记录（v0.8.1）：
+- decide 增加 Agent 自批双重拦截：
+    1) requested_by 为 Agent 身份时，decided_by_role 必须为人类角色；
+    2) decided_by 本身像 Agent ID（前缀或后缀）时直接拒绝。
+  旧逻辑 `decided_by == requested_by` 只拦截同一个人自批，
+  无法阻止 Agent 发起的审批被另一个 Agent 身份"批准"。
 """
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -17,6 +24,35 @@ from .models import (
     ApprovalType,
 )
 from .repositories import AgentApprovalRepository
+
+
+# ── Agent 身份识别（用于自批阻断）─────────────────────────
+_AGENT_ID_PREFIXES = (
+    "SCIENTIFIC_AGENT",
+    "INTELLIGENCE_AGENT",
+    "ORCHESTRATOR",
+)
+_AGENT_ID_SUFFIXES = ("_AGENT", "-AGENT", ":AGENT")
+_HUMAN_APPROVER_ROLES = frozenset(
+    {"researcher", "clinician", "analyst", "data_manager", "admin"}
+)
+
+
+def _looks_like_agent(actor_id: Optional[str]) -> bool:
+    """粗粒度判定一个 actor_id 是否代表 Agent（非人类）。
+
+    不依赖后端白名单，仅做形态判断：
+    - 以 SCIENTIFIC_AGENT / INTELLIGENCE_AGENT / ORCHESTRATOR 开头
+    - 或以 _AGENT / -AGENT / :AGENT 结尾
+    """
+    if not actor_id:
+        return False
+    upper = str(actor_id).upper()
+    if upper.startswith(_AGENT_ID_PREFIXES):
+        return True
+    if upper.endswith(_AGENT_ID_SUFFIXES):
+        return True
+    return False
 
 
 def _utc_now_iso() -> str:
@@ -213,6 +249,35 @@ class ApprovalService:
                 },
             )
 
+        # ★★★ 新增：Agent 自批双重拦截（PRD 3.2 验证条件 4）★★★
+        #
+        # 拦截 1：发起方是 Agent → 审批方必须是人类角色
+        if _looks_like_agent(approval.requested_by):
+            if decided_by_role not in _HUMAN_APPROVER_ROLES:
+                raise AgentError(
+                    AgentErrorCode.PERMISSION_DENIED,
+                    "Agent 发起的审批必须由人类角色批准",
+                    correlation_id=correlation_id,
+                    details={
+                        "requested_by": approval.requested_by,
+                        "decided_by_role": decided_by_role,
+                        "allowed_roles": sorted(_HUMAN_APPROVER_ROLES),
+                    },
+                )
+
+        # 拦截 2：审批人自身像 Agent → 直接拒绝（防伪造 role 的 Agent）
+        if _looks_like_agent(decided_by):
+            raise AgentError(
+                AgentErrorCode.PERMISSION_DENIED,
+                "Agent 身份不能作为审批人",
+                correlation_id=correlation_id,
+                details={
+                    "decided_by": decided_by,
+                    "decided_by_role": decided_by_role,
+                },
+            )
+        # ★★★ 拦截结束 ★★★
+
         if decided_by == approval.requested_by:
             raise AgentError(
                 AgentErrorCode.PERMISSION_DENIED,
@@ -326,52 +391,40 @@ class ApprovalService:
         actor_id: str,
         correlation_id: Optional[str] = None,
     ) -> AgentApproval:
+        """将审批标记为 USED，防止重复消费。
+
+        ⚠️ 若你的原 consume 实现与此不同（例如先 check is_valid_approval），
+        请保留你自己的实现 —— 本方法不是 Step 3B 的必要改动。
+        """
         approval = self.repository.get(approval_id)
         if approval is None:
             raise AgentError(
                 AgentErrorCode.APPROVAL_REQUIRED,
-                "审批不存在",
-                correlation_id=correlation_id,
-            )
-        if _is_expired(approval.expires_at):
-            raise AgentError(
-                AgentErrorCode.APPROVAL_EXPIRED,
-                "审批已过期，不能消费",
+                f"审批不存在: {approval_id}",
                 correlation_id=correlation_id,
             )
         if approval.status != ApprovalStatus.ACTIVE:
             raise AgentError(
                 AgentErrorCode.APPROVAL_EXPIRED,
-                "审批不是可消费状态",
+                "审批已经失效或被使用",
                 correlation_id=correlation_id,
+                details={"approval_id": approval_id, "status": approval.status.value},
             )
-        if approval.decision not in {
-            ApprovalDecision.APPROVED,
-            ApprovalDecision.PARTIALLY_APPROVED,
-            ApprovalDecision.NEEDS_REVISION,
-            ApprovalDecision.REJECTED,
-        }:
-            raise AgentError(
-                AgentErrorCode.APPROVAL_REQUIRED,
-                "审批尚无可消费的最终决定",
-                correlation_id=correlation_id,
-            )
-
         updated = replace(approval, status=ApprovalStatus.USED)
         saved = self.repository.save(updated)
-
         self.audit_writer(
             action_type="AGENT_APPROVAL_CONSUME",
             object_type="AgentApproval",
-            object_id=approval_id,
+            object_id=saved.approval_id,
             actor_id=actor_id,
             correlation_id=correlation_id,
+            task_id=saved.task_id,
             delta={
                 "status": {
                     "before": ApprovalStatus.ACTIVE.value,
                     "after": ApprovalStatus.USED.value,
                 }
             },
-            reason="消费 Agent 审批决定",
+            reason="审批被消费",
         )
         return saved

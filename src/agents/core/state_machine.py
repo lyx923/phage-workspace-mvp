@@ -1,5 +1,9 @@
 # src/agents/core/state_machine.py
-"""AgentTask 确定性状态机。"""
+"""AgentTask 确定性状态机。
+
+v0.8.4 (Step 5) 变更：
+- WAITING_INPUT 允许转移到 EXECUTING（人工补充输入后继续执行）
+"""
 from typing import Dict, FrozenSet
 
 from .errors import AgentError, AgentErrorCode
@@ -22,6 +26,7 @@ _ALLOWED_TRANSITIONS: Dict[TaskStatus, FrozenSet[TaskStatus]] = {
         {
             TaskStatus.UNDERSTANDING,
             TaskStatus.PLANNING,
+            TaskStatus.EXECUTING,   # ★ Step 5 新增：补充输入后继续执行
             TaskStatus.CANCELLED,
         }
     ),

@@ -1,5 +1,11 @@
 # src/agents/core/intervention_service.py
-"""Agent 人工干预服务。"""
+"""Agent 人工干预服务。
+
+v0.8.4 (Step 5) 变更：
+- 新增 takeover：人工接管，Agent 让出执行权（EXECUTING/WAITING_*/→PAUSED）
+- 新增 provide_input：WAITING_INPUT → EXECUTING，
+  payload 写入 task.scope["human_input_history"] 后迁移状态
+"""
 from typing import Callable, Optional
 from uuid import uuid4
 
@@ -8,6 +14,7 @@ from .models import (
     AgentIntervention,
     InterventionType,
     TaskStatus,
+    utc_now_iso,
 )
 from .repositories import (
     AgentInterventionRepository,
@@ -187,5 +194,115 @@ class AgentInterventionService:
             instruction=comment,
             before_state=task.status,
             after_state=target,
+        )
+        return updated
+
+    # ── Step 5 新增 ────────────────────────────────────
+
+    def takeover(self, task_id: str, *, requested_by: str, reason: str):
+        """人工接管：Agent 让出执行权，任务转 PAUSED。
+
+        与 pause 的区别：
+        - intervention_type 为 TAKE_OVER，审计日志明确标记
+        - 后续若交还 Agent，需显式 resume
+        - 接管期间任何人执行步骤都需重新走权限校验（无特殊绕过路径）
+        """
+        if not reason or not reason.strip():
+            raise AgentError(
+                AgentErrorCode.PLAN_REVIEW_COMMENT_REQUIRED,
+                "人工接管必须填写原因",
+            )
+        task = self.task_repository.get(task_id)
+        if task is None:
+            raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "任务不存在")
+        if task.status not in {
+            TaskStatus.EXECUTING,
+            TaskStatus.WAITING_INPUT,
+            TaskStatus.WAITING_APPROVAL,
+        }:
+            raise AgentError(
+                AgentErrorCode.INVALID_STATE_TRANSITION,
+                "当前任务状态不能人工接管",
+                correlation_id=task.correlation_id,
+            )
+        updated = self.task_service.transition_task(
+            task_id,
+            expected_status=task.status,
+            target_status=TaskStatus.PAUSED,
+            actor_id=requested_by,
+            reason=f"[人工接管] {reason.strip()}",
+        )
+        self._record(
+            task_id=task_id,
+            intervention_type=InterventionType.TAKE_OVER,
+            requested_by=requested_by,
+            instruction=reason.strip(),
+            before_state=task.status,
+            after_state=TaskStatus.PAUSED,
+        )
+        return updated
+
+    def provide_input(
+        self,
+        task_id: str,
+        *,
+        requested_by: str,
+        input_payload: dict,
+        reason: str,
+    ):
+        """人工补充输入：WAITING_INPUT → EXECUTING。
+
+        输入写入 task.scope：
+        - ["last_human_input"]        最近一次输入
+        - ["human_input_history"]     完整历史（append）
+        """
+        if not reason or not reason.strip():
+            raise AgentError(
+                AgentErrorCode.PLAN_REVIEW_COMMENT_REQUIRED,
+                "补充输入必须填写原因",
+            )
+        if not isinstance(input_payload, dict) or not input_payload:
+            raise AgentError(
+                AgentErrorCode.TOOL_INPUT_INVALID,
+                "补充输入必须为非空 JSON 对象",
+            )
+        task = self.task_repository.get(task_id)
+        if task is None:
+            raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "任务不存在")
+        if task.status != TaskStatus.WAITING_INPUT:
+            raise AgentError(
+                AgentErrorCode.INVALID_STATE_TRANSITION,
+                "只有 WAITING_INPUT 任务可以补充输入",
+                correlation_id=task.correlation_id,
+            )
+
+        # 先写 scope，再 transition：即便 transition 失败，输入已有记录
+        new_scope = dict(task.scope or {})
+        history = list(new_scope.get("human_input_history") or [])
+        history.append({
+            "input": input_payload,
+            "provided_by": requested_by,
+            "provided_at": utc_now_iso(),
+            "reason": reason.strip(),
+        })
+        new_scope["human_input_history"] = history
+        new_scope["last_human_input"] = input_payload
+        task.scope = new_scope
+        self.task_repository.save(task)
+
+        updated = self.task_service.transition_task(
+            task_id,
+            expected_status=TaskStatus.WAITING_INPUT,
+            target_status=TaskStatus.EXECUTING,
+            actor_id=requested_by,
+            reason=f"[人工补充输入] {reason.strip()}",
+        )
+        self._record(
+            task_id=task_id,
+            intervention_type=InterventionType.PROVIDE_INPUT,
+            requested_by=requested_by,
+            instruction=reason.strip(),
+            before_state=TaskStatus.WAITING_INPUT,
+            after_state=TaskStatus.EXECUTING,
         )
         return updated

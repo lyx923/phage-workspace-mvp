@@ -498,3 +498,36 @@ class AgentIntervention:
         result = asdict(self)
         result["intervention_type"] = self.intervention_type.value
         return result
+
+ # ── 第 5 批：工具调用审计（PRD 6.4）────────────────────────────
+class ToolCallStatus(str, Enum):
+    STARTED = "STARTED"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+
+
+@dataclass
+class AgentToolCall:
+    tool_call_id: str
+    task_id: str
+    step_id: str
+    tool_id: str
+    tool_version: str
+    requested_by_agent: str
+    effective_actor: str
+    input_snapshot: Dict[str, Any]
+    permission_decision_id: Optional[str]
+    policy_decision_id: Optional[str]
+    execution_status: ToolCallStatus
+    output_reference: Optional[str]
+    error_reference: Optional[str]
+    started_at: str = field(default_factory=utc_now_iso)
+    completed_at: Optional[str] = None
+    latency_ms: Optional[int] = None
+    context_snapshot_id: Optional[str] = None
+    record_version: int = 1
+
+    def to_dict(self) -> dict:
+        result = asdict(self)
+        result["execution_status"] = self.execution_status.value
+        return result

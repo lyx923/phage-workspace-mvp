@@ -10,6 +10,7 @@ from .models import (
     AgentPlan,
     AgentStep,
     AgentTask,
+    AgentToolCall,
     ApprovalDecision,
     ApprovalStatus,
     ApprovalType,
@@ -25,6 +26,7 @@ from .models import (
     SourceReference,
     StepStatus,
     StepType,
+    ToolCallStatus,
     TaskStatus,
     TrustLevel,
 )
@@ -252,4 +254,26 @@ def intervention_from_props(props: dict) -> AgentIntervention:
         created_at=str(props["created_at"]),
         correlation_id=props.get("correlation_id"),
         version=int(props.get("version", 1)),
+    )
+
+def tool_call_from_props(props: dict) -> AgentToolCall:
+    return AgentToolCall(
+        tool_call_id=props["tool_call_id"],
+        task_id=props["task_id"],
+        step_id=props["step_id"],
+        tool_id=props["tool_id"],
+        tool_version=props["tool_version"],
+        requested_by_agent=props["requested_by_agent"],
+        effective_actor=props["effective_actor"],
+        input_snapshot=loads(props.get("input_snapshot_json"), {}),
+        permission_decision_id=props.get("permission_decision_id"),
+        policy_decision_id=props.get("policy_decision_id"),
+        execution_status=ToolCallStatus(props["execution_status"]),
+        output_reference=props.get("output_reference"),
+        error_reference=props.get("error_reference"),
+        started_at=str(props["started_at"]),
+        completed_at=(str(props["completed_at"]) if props.get("completed_at") else None),
+        latency_ms=props.get("latency_ms"),
+        context_snapshot_id=props.get("context_snapshot_id"),
+        record_version=int(props.get("record_version", 1)),
     )

@@ -5,17 +5,20 @@ from typing import List, Optional
 from neo4j import Driver
 
 from .errors import AgentError, AgentErrorCode
+
 from .models import (
     AgentApproval, AgentArtifact, AgentIntervention, AgentPlan, AgentStep,
-    AgentTask, ApprovalStatus, ContextSnapshot, TaskStatus,
+    AgentTask, AgentToolCall, ApprovalStatus, ContextSnapshot, TaskStatus,
 )
 from .neo4j_serialization import (
     approval_from_props, artifact_from_props, context_snapshot_from_props,
-    dumps, intervention_from_props, plan_from_props, step_from_props, task_from_props,
+    dumps, intervention_from_props, plan_from_props, step_from_props,
+    task_from_props, tool_call_from_props,
 )
 from .repositories import (
     AgentApprovalRepository, AgentArtifactRepository, AgentInterventionRepository,
-    AgentPlanRepository, AgentStepRepository, AgentTaskRepository, ContextSnapshotRepository,
+    AgentPlanRepository, AgentStepRepository, AgentTaskRepository,
+    AgentToolCallRepository, ContextSnapshotRepository,
 )
 from .state_machine import AgentTaskStateMachine
 
@@ -370,3 +373,110 @@ class Neo4jContextSnapshotRepository(ContextSnapshotRepository):
         with self.driver.session() as session:
             record = session.run("MATCH (c:ContextSnapshot {context_snapshot_id: $cid}) RETURN properties(c) AS props", cid=context_snapshot_id).single()
         return context_snapshot_from_props(record["props"]) if record else None
+
+class Neo4jAgentToolCallRepository(AgentToolCallRepository):
+    def __init__(self, driver: Driver) -> None:
+        self.driver = driver
+
+    def create(self, tool_call: AgentToolCall) -> AgentToolCall:
+        with self.driver.session() as session:
+            record = session.run("""
+                MATCH (t:AgentTask {task_id: $task_id})
+                MATCH (s:AgentStep {step_id: $step_id})
+                CREATE (c:AgentToolCall {
+                    tool_call_id: $tool_call_id, task_id: $task_id, step_id: $step_id,
+                    tool_id: $tool_id, tool_version: $tool_version,
+                    requested_by_agent: $requested_by_agent, effective_actor: $effective_actor,
+                    input_snapshot_json: $input_snapshot_json,
+                    permission_decision_id: $permission_decision_id,
+                    policy_decision_id: $policy_decision_id,
+                    execution_status: $execution_status,
+                    output_reference: $output_reference, error_reference: $error_reference,
+                    started_at: $started_at, completed_at: $completed_at,
+                    latency_ms: $latency_ms, context_snapshot_id: $context_snapshot_id,
+                    record_version: $record_version
+                })
+                CREATE (s)-[:INVOKED_TOOL_CALL]->(c)
+                CREATE (t)-[:HAS_TOOL_CALL]->(c)
+                RETURN properties(c) AS props
+            """,
+                tool_call_id=tool_call.tool_call_id,
+                task_id=tool_call.task_id,
+                step_id=tool_call.step_id,
+                tool_id=tool_call.tool_id,
+                tool_version=tool_call.tool_version,
+                requested_by_agent=tool_call.requested_by_agent,
+                effective_actor=tool_call.effective_actor,
+                input_snapshot_json=dumps(tool_call.input_snapshot),
+                permission_decision_id=tool_call.permission_decision_id,
+                policy_decision_id=tool_call.policy_decision_id,
+                execution_status=tool_call.execution_status.value,
+                output_reference=tool_call.output_reference,
+                error_reference=tool_call.error_reference,
+                started_at=tool_call.started_at,
+                completed_at=tool_call.completed_at,
+                latency_ms=tool_call.latency_ms,
+                context_snapshot_id=tool_call.context_snapshot_id,
+                record_version=tool_call.record_version,
+            ).single()
+            if record is None:
+                raise AgentError(
+                    AgentErrorCode.TASK_NOT_FOUND,
+                    "ToolCall 创建失败：任务或步骤不存在",
+                )
+        return tool_call_from_props(record["props"])
+
+    def get(self, tool_call_id: str) -> Optional[AgentToolCall]:
+        with self.driver.session() as session:
+            record = session.run(
+                "MATCH (c:AgentToolCall {tool_call_id: $id}) "
+                "RETURN properties(c) AS props",
+                id=tool_call_id,
+            ).single()
+        return tool_call_from_props(record["props"]) if record else None
+
+    def save(self, tool_call: AgentToolCall) -> AgentToolCall:
+        with self.driver.session() as session:
+            record = session.run("""
+                MATCH (c:AgentToolCall {tool_call_id: $id, record_version: $v})
+                SET c.execution_status = $status,
+                    c.output_reference = $out,
+                    c.error_reference = $err,
+                    c.completed_at = $completed,
+                    c.latency_ms = $latency,
+                    c.record_version = c.record_version + 1,
+                    c.updated_at = datetime()
+                RETURN properties(c) AS props
+            """,
+                id=tool_call.tool_call_id,
+                v=tool_call.record_version,
+                status=tool_call.execution_status.value,
+                out=tool_call.output_reference,
+                err=tool_call.error_reference,
+                completed=tool_call.completed_at,
+                latency=tool_call.latency_ms,
+            ).single()
+            if record is None:
+                current = self.get(tool_call.tool_call_id)
+                if current is None:
+                    raise AgentError(AgentErrorCode.TOOL_OUTPUT_INVALID, "ToolCall 不存在")
+                raise AgentError(AgentErrorCode.CONCURRENT_UPDATE, "ToolCall 版本已变化，拒绝覆盖")
+        return tool_call_from_props(record["props"])
+
+    def list_for_task(self, task_id: str) -> List[AgentToolCall]:
+        with self.driver.session() as session:
+            records = session.run(
+                "MATCH (c:AgentToolCall {task_id: $tid}) "
+                "RETURN properties(c) AS props ORDER BY c.started_at",
+                tid=task_id,
+            )
+            return [tool_call_from_props(r["props"]) for r in records]
+
+    def list_for_step(self, step_id: str) -> List[AgentToolCall]:
+        with self.driver.session() as session:
+            records = session.run(
+                "MATCH (c:AgentToolCall {step_id: $sid}) "
+                "RETURN properties(c) AS props ORDER BY c.started_at",
+                sid=step_id,
+            )
+            return [tool_call_from_props(r["props"]) for r in records]
