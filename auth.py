@@ -76,10 +76,7 @@ def get_current_user() -> dict:
 
 
 def get_user_permissions(username: str) -> set:
-    """查询用户通过角色获得的权限集合。
-
-    admin 角色返回全权限标记。
-    """
+    """查询用户通过角色获得的权限集合。"""
     if not username:
         return set()
     try:
@@ -110,13 +107,7 @@ def check_permission(
     action: str,
     user_context: dict = None,
 ) -> bool:
-    """检查当前用户对指定资源/动作是否具有权限。
-
-    判定顺序：
-    1. admin：直接放行；
-    2. agent 服务身份：白名单资源直接放行；
-    3. 其他角色：查库 + 兜底表。
-    """
+    """检查当前用户对指定资源/动作是否具有权限。"""
     ctx = user_context or get_current_user()
     role = ctx.get("role", "researcher")
 
@@ -147,19 +138,20 @@ def check_permission(
 
 def _ensure_default_users() -> None:
     with get_driver().session() as s:
+        # 🌟 修复：将 ON CREATE SET 改为 SET，强制更新密码和状态，解决历史数据导致的登录失败
         s.run(
             """
             MERGE (u1:User {username: 'admin'})
-            ON CREATE SET u1.password_hash = $p1, u1.name = '系统管理员',
-                          u1.role = 'admin', u1.status = 'active'
+            SET u1.password_hash = $p1, u1.name = '系统管理员',
+                u1.role = 'admin', u1.status = 'active'
 
             MERGE (u2:User {username: 'analyst'})
-            ON CREATE SET u2.password_hash = $p2, u2.name = '情报分析师',
-                          u2.role = 'analyst', u2.status = 'active'
+            SET u2.password_hash = $p2, u2.name = '情报分析师',
+                u2.role = 'analyst', u2.status = 'active'
 
             MERGE (u3:User {username: 'agent'})
-            ON CREATE SET u3.password_hash = $p3, u3.name = '受控Agent服务身份',
-                          u3.role = 'agent', u3.status = 'active'
+            SET u3.password_hash = $p3, u3.name = '受控Agent服务身份',
+                u3.role = 'agent', u3.status = 'active'
             """,
             p1=generate_password_hash("admin123"),
             p2=generate_password_hash("analyst123"),
@@ -193,6 +185,7 @@ def verify_user(username: str, password: str):
     if not username or not password:
         return None
     _ensure_default_users()
+    
     with get_driver().session() as s:
         row = s.run(
             """
@@ -203,10 +196,18 @@ def verify_user(username: str, password: str):
             uname=username.strip(),
         ).single()
 
-        if not row or not row["pwd"] or not check_password_hash(row["pwd"], password):
+        # 🌟 修复：加上具体失败原因的终端打印，方便排查
+        if not row:
+            print(f"❌ [登录失败] 用户 '{username}' 在数据库中不存在")
             return None
-
+        if not row["pwd"]:
+            print(f"❌ [登录失败] 用户 '{username}' 的密码哈希为空")
+            return None
+        if not check_password_hash(row["pwd"], password):
+            print(f"❌ [登录失败] 用户 '{username}' 密码错误")
+            return None
         if row.get("status") != "active":
+            print(f"❌ [登录失败] 用户 '{username}' 状态为 {row.get('status')} (非 active)")
             raise ValueError("该账号已被停用，请联系管理员")
 
         return {

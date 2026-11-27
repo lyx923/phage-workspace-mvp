@@ -45,6 +45,7 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, FrozenSet[PermissionKey]] = {
             ("AgentTask", "read"),
             ("AgentTask", "cancel_own"),
             ("AgentResult", "read"),
+            ("EvidencePackage", "create"), # 🌟 新增：允许发起 SCI-S2 证据包任务
         }
     ),
     "clinician": frozenset(
@@ -100,6 +101,7 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, FrozenSet[PermissionKey]] = {
             ("AgentResult", "approve"),
             # ★ 新增：允许发起情报简报任务
             ("IntelligenceBriefDraft", "create"),
+            ("EvidencePackage", "create"), # 🌟 新增：允许发起 SCI-S2 证据包任务
         }
     ),
     "admin": frozenset({("*", "*")}),
@@ -122,6 +124,7 @@ DEFAULT_AGENT_PROFILES: Dict[str, AgentPermissionProfile] = {
                 ("SourceArtifact", "read"),
                 ("Review", "read"),
                 ("AuditEvent", "read"),
+                ("EvidencePackage", "create"), # 🌟 新增：允许科学 Agent 生成证据包
             }
         ),
     ),

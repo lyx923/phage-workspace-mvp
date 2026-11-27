@@ -12,6 +12,8 @@ from .audit_adapter import Neo4jAuditWriter
 from .context_service import ContextService
 from .execution_service import AgentExecutionService
 from .intelligence_i1_service import IntelligenceI1Service
+from .intelligence_i2_service import IntelligenceI2Service
+from .intelligence_i3_service import IntelligenceI3Service  # 🌟 新增：I3 业务服务
 from .intervention_service import AgentInterventionService
 from .models import Domain, RiskLevel
 from .model_admission_service import ModelAdmissionService
@@ -32,9 +34,15 @@ from .scientific_s2_service import ScientificS2Service
 from .step_retry_service import AgentStepRetryService
 from .task_service import AgentTaskService
 from .timeline_service import AgentTimelineService
-from src.agents.tools.intelligence_read_tools import PeriodicIntelligenceBriefTool
+# 🌟 导入 I1、I2、I3 工具
+from src.agents.tools.intelligence_read_tools import (
+    PeriodicIntelligenceBriefTool, 
+    UnlinkedProgramCheckTool, 
+    ConflictAnalysisTool
+)
 from src.agents.tools.scientific_read_tools import BatchCompletenessTool
 from src.agents.tools.scientific_draft_tools import EvidencePackageDraftTool
+from .relation_change_service import RelationChangeService
 
 
 def _query_runner(cypher: str, **params):
@@ -86,12 +94,16 @@ class AgentRuntime:
         # 工具实例
         self.batch_tool = BatchCompletenessTool(query_runner=_query_runner)
         self.i1_brief_tool = PeriodicIntelligenceBriefTool(query_runner=_query_runner)
+        self.i2_check_tool = UnlinkedProgramCheckTool(query_runner=_query_runner)
+        self.i3_conflict_tool = ConflictAnalysisTool(query_runner=_query_runner) # 🌟 新增：I3 工具实例
         self.s2_draft_tool = EvidencePackageDraftTool(query_runner=_query_runner)
 
-        # ✅ 新增：将工具实例组装成字典，供 execution_service 使用
+        # 将工具实例组装成字典，供 execution_service 使用
         self.tools = {
             self.batch_tool.tool_id: self.batch_tool,
             self.i1_brief_tool.tool_id: self.i1_brief_tool,
+            self.i2_check_tool.tool_id: self.i2_check_tool,
+            self.i3_conflict_tool.tool_id: self.i3_conflict_tool, # 🌟 新增：加入字典
             self.s2_draft_tool.tool_id: self.s2_draft_tool,
         }
 
@@ -114,6 +126,25 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.intelligence_read_tools:PeriodicIntelligenceBriefTool",
             permission_resource="IntelligenceBriefDraft", permission_action="create",
         )
+        i2_definition = ToolDefinition(
+            tool_id=self.i2_check_tool.tool_id, name="I2 未关联项目检查", domain=Domain.INTELLIGENCE,
+            version=self.i2_check_tool.version, description="扫描未关联病原体的研发项目", access_mode="read",
+            allowed_object_types=frozenset({"DevelopmentProgram", "Pathogen"}),
+            allowed_roles=frozenset({"analyst", "data_manager", "admin"}), risk_level=RiskLevel.R1,
+            approval_required=False, max_results=500, timeout_seconds=30, audit_required=True, enabled=True,
+            implementation_ref="src.agents.tools.intelligence_read_tools:UnlinkedProgramCheckTool",
+            permission_resource="IntelligenceBriefDraft", permission_action="create",
+        )
+        # 🌟 新增：I3 工具定义
+        i3_definition = ToolDefinition(
+            tool_id=self.i3_conflict_tool.tool_id, name="I3 冲突分析", domain=Domain.INTELLIGENCE,
+            version=self.i3_conflict_tool.version, description="多来源冲突比对", access_mode="read",
+            allowed_object_types=frozenset({"Pathogen", "DevelopmentProgram", "IntelligenceEvent", "SourceArtifact"}),
+            allowed_roles=frozenset({"analyst", "data_manager", "admin"}), risk_level=RiskLevel.R1,
+            approval_required=False, max_results=500, timeout_seconds=30, audit_required=True, enabled=True,
+            implementation_ref="src.agents.tools.intelligence_read_tools:ConflictAnalysisTool",
+            permission_resource="IntelligenceBriefDraft", permission_action="create",
+        )
         s2_definition = ToolDefinition(
             tool_id=self.s2_draft_tool.tool_id, name="生成证据包草稿", domain=Domain.SCIENTIFIC,
             version=self.s2_draft_tool.version, description="检索相关实验和来源，组装证据包草稿", access_mode="candidate_write",
@@ -123,9 +154,14 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.scientific_draft_tools:EvidencePackageDraftTool",
             permission_resource="EvidencePackage", permission_action="create",
         )
-        self.tool_registry = ToolRegistry(version="0.3", tools=[scientific_definition, intelligence_definition, s2_definition])
+        
+        # 🌟 将 i3_definition 加入注册列表
+        self.tool_registry = ToolRegistry(
+            version="0.3", 
+            tools=[scientific_definition, intelligence_definition, i2_definition, i3_definition, s2_definition]
+        )
 
-        # 先初始化 audit_integrity_service，再给 result_review_service 使用，修复顺序错误
+        # 先初始化 audit_integrity_service，再给 result_review_service 使用
         self.timeline_service = AgentTimelineService(driver, database=database)
         self.audit_integrity_service = AuditIntegrityService(
             timeline_service=self.timeline_service,
@@ -133,7 +169,6 @@ class AgentRuntime:
             context_repository=self.context_repository,
         )
 
-        # ✅ 修复：补上 tools=self.tools 参数
         self.execution_service = AgentExecutionService(
             task_repository=self.task_repository,
             plan_repository=self.plan_repository,
@@ -144,7 +179,7 @@ class AgentRuntime:
             permission_service=self.permission_service,
             context_service=self.context_service,
             tool_registry=self.tool_registry,
-            tools=self.tools,  # 🌟 新增这一行
+            tools=self.tools,
             admission_service=self.admission_service,
             audit_writer=self.audit_writer,
             tool_call_repository=self.tool_call_repository,
@@ -183,6 +218,9 @@ class AgentRuntime:
         self.s1_service = ScientificS1Service(self)
         self.s2_service = ScientificS2Service(self)
         self.i1_service = IntelligenceI1Service(self)
+        self.i2_service = IntelligenceI2Service(self)
+        self.i3_service = IntelligenceI3Service(self) # 🌟 新增：I3 业务服务实例化
+        self.relation_service = RelationChangeService(driver=driver, audit_writer=self.audit_writer)
         self.schema_version = _schema_version()
 
 

@@ -15,6 +15,7 @@ from src.agents.core import (
     TaskStatus,
     get_agent_runtime,
 )
+from src.agents.core.models import RelationRequestStatus
 
 dash.register_page(__name__, path="/agent/task-center", name="任务中心")
 
@@ -56,6 +57,7 @@ ARTIFACT_TYPE_MAP = {
     "comparison_table": "对比表格",
     "draft_claim": "主张草稿",
     "draft_evidence_package": "证据包草稿",
+    "candidate_relation_report": "候选关系报告",
     "conflict_report": "冲突报告",
     "final_report": "最终报告",
 }
@@ -79,6 +81,8 @@ TASK_TEMPLATE_OPTIONS = [
     {"label": "科学域：实验批次完整性检查（SCI-S1）", "value": "SCI-S1-BATCH-COMPLETENESS"},
     {"label": "科学域：证据包草稿（SCI-S2）", "value": "SCI-S2-EVIDENCE-PACKAGE-DRAFT"},
     {"label": "情报域：周期情报简报草稿（INT-I1）", "value": "INT-I1-PERIODIC-BRIEF-DRAFT"},
+    {"label": "情报域：未关联项目检查（INT-I2）", "value": "INT-I2-UNLINKED-PROGRAM"},
+    {"label": "情报域：多来源冲突分析（INT-I3）", "value": "INT-I3-CONFLICT-ANALYSIS"},
 ]
 
 
@@ -89,6 +93,15 @@ def _current_identity():
         "role": user.get("role") or "researcher",
         "name": user.get("name") or "",
     }
+
+def _fmt_time(ts):
+    """将 Neo4j 时间格式化为 YYYY-MM-DD HH:MM:SS"""
+    if not ts:
+        return ""
+    ts_str = str(ts)
+    if "T" in ts_str:
+        return ts_str[:19].replace("T", " ")
+    return ts_str
 
 
 layout = html.Div([
@@ -126,26 +139,25 @@ layout = html.Div([
                 clearable=False,
                 style={"marginBottom": "16px"},
             ),
-            # S1 字段
             html.Div(id="agent-v2-s1-fields", children=[
                 dbc.Label("实验批次 ID *"),
                 dbc.Input(id="agent-v2-batch-id", placeholder="可直接输入，或从下方选择"),
                 dcc.Dropdown(id="agent-v2-batch-selector", placeholder="从现有批次中选择...", options=[], clearable=False, style={"marginTop": "8px", "fontSize": "12px"}),
             ]),
-            # S2 字段
             html.Div(id="agent-v2-s2-fields", style={"display": "none"}, children=[
                 dbc.Label("噬菌体 ID / 名称 *"),
                 dbc.Input(id="agent-v2-s2-phage-id", placeholder="例如 PHAGE-cp-p-ec-23086 或 cp-p-ec-23086"),
                 dbc.Label("宿主菌株 ID / 标签 *", style={"marginTop": "16px"}),
                 dbc.Input(id="agent-v2-s2-host-id", placeholder="例如 B-KP1 或 host_strain_id"),
             ]),
-            # I1 字段
             html.Div(id="agent-v2-i1-fields", style={"display": "none"}, children=[
                 dbc.Label("病原体 ID *"),
                 dbc.Input(id="agent-v2-pathogen-id", placeholder="可直接输入，或从下方选择"),
                 dcc.Dropdown(id="agent-v2-pathogen-selector", placeholder="从现有病原体中选择...", options=[], clearable=False, style={"marginTop": "8px", "fontSize": "12px", "marginBottom": "16px"}),
-                dbc.Label("开始日期 *"), dbc.Input(id="agent-v2-date-from", type="date"),
-                dbc.Label("结束日期 *", style={"marginTop": "16px"}), dbc.Input(id="agent-v2-date-to", type="date"),
+                html.Div(id="agent-v2-i1-date-wrapper", children=[
+                    dbc.Label("开始日期 *"), dbc.Input(id="agent-v2-date-from", type="date"),
+                    dbc.Label("结束日期 *", style={"marginTop": "16px"}), dbc.Input(id="agent-v2-date-to", type="date"),
+                ])
             ]),
             html.Div([
                 html.Button("取消", id="btn-agent-v2-create-cancel", className="btn-outline-custom me-2"),
@@ -155,7 +167,7 @@ layout = html.Div([
     ),
     dcc.Store(id="store-agent-v2-task-id"),
     dcc.Store(id="store-agent-v2-delete-id"),
-    dcc.Store(id="store-page-init", data=1),  # 页面初始化触发器
+    dcc.Store(id="store-page-init", data=1),
     dbc.Modal(
         id="agent-v2-delete-modal", is_open=False, centered=True,
         children=[
@@ -178,7 +190,7 @@ layout = html.Div([
             dbc.Textarea(id="agent-v2-intervention-reason", placeholder="操作原因...", className="mb-2"),
             html.Div([
                 html.Button("批准计划", id="btn-agent-v2-plan-approve", className="btn-primary-custom me-2", style={"display": "none"}),
-                html.Button("执行任务", id="btn-agent-v2-execute", className="btn-outline-custom me-2", style={"display": "none"}),
+                html.Button("开始执行任务", id="btn-agent-v2-execute", className="btn-primary-custom me-2", style={"display": "none"}),
                 html.Button("批准结果", id="btn-agent-v2-result-approve", className="btn-primary-custom me-2", style={"display": "none"}),
                 html.Button("部分批准", id="btn-agent-v2-result-partial", className="btn-outline-custom me-2", style={"display": "none"}),
                 html.Button("退回修订", id="btn-agent-v2-result-reject", className="btn-outline-custom me-2", style={"display": "none"}),
@@ -191,23 +203,33 @@ layout = html.Div([
                 html.Button("人工接管", id="btn-agent-v2-takeover", className="btn-danger-custom me-2", style={"display": "none"}),
                 html.Button("取消任务", id="btn-agent-v2-cancel", className="btn-danger-custom", style={"display": "none"}),
             ], style={"display": "flex", "flexWrap": "wrap", "gap": "8px"}),
-            # WAITING_INPUT 补充输入面板
             html.Div(id="agent-v2-input-panel", style={"display": "none"}, children=[
                 html.Hr(),
                 html.H6([html.I(className="bi bi-pencil-square me-2"), "人工补充输入"]),
                 html.Div(id="agent-v2-input-context", style={"marginBottom": "12px"}),
                 dbc.Label("补充输入（JSON 对象）*"),
-                dbc.Textarea(
-                    id="agent-v2-input-json",
-                    placeholder='例如 {"experiment_batch_id": "BATCH-20261115-013"}',
-                    className="mb-2",
-                    style={"fontFamily": "monospace", "fontSize": "12px", "minHeight": "100px"},
-                ),
-                html.Button(
-                    "提交补充输入并继续执行",
-                    id="btn-agent-v2-provide-input",
-                    className="btn-primary-custom",
-                ),
+                dbc.Textarea(id="agent-v2-input-json", placeholder='例如 {"experiment_batch_id": "BATCH-20261115-013"}', className="mb-2", style={"fontFamily": "monospace", "fontSize": "12px", "minHeight": "100px"}),
+                html.Button("提交补充输入并继续执行", id="btn-agent-v2-provide-input", className="btn-primary-custom"),
+            ]),
+            html.Hr(), 
+            # 🌟 关系变更面板
+            html.Div(id="agent-v2-relation-panel", children=[
+                html.Div(id="agent-v2-relation-create-box", style={"display": "none"}, children=[
+                    html.H6("🔗 发起关系变更申请", style={"color": "var(--c-primary)"}),
+                    dbc.Row([
+                        dbc.Col(dcc.Dropdown(id="agent-v2-rel-program", placeholder="选择未关联项目"), width=4),
+                        dbc.Col(dbc.Input(id="agent-v2-rel-pathogen", placeholder="输入目标病原体 ID"), width=4),
+                        dbc.Col(html.Button("发起申请", id="btn-agent-v2-create-rel", className="btn-primary-custom"), width=4)
+                    ], className="mb-3")
+                ]),
+                html.H6("📋 关系变更申请列表", style={"marginTop": "20px", "color": "var(--c-primary)"}),
+                html.Div(id="agent-v2-relation-list", children="暂无关系变更申请。", style={"color": "var(--c-text-muted)"}),
+                html.Div(id="agent-v2-relation-approve-box", style={"display": "none"}, children=[
+                    html.Button("审批第一条待处理申请", id="btn-agent-v2-approve-rel", className="btn-outline-custom mt-2 me-2")
+                ]),
+                html.Div(id="agent-v2-relation-execute-box", style={"display": "none"}, children=[
+                    html.Button("执行第一条已批准申请", id="btn-agent-v2-execute-rel", className="btn-primary-custom mt-2")
+                ])
             ]),
             html.Hr(), html.H6("审计时间线"), html.Div(id="agent-v2-timeline"),
         ],
@@ -223,7 +245,6 @@ def toggle_create_drawer(_, __):
     return ctx.triggered_id == "btn-agent-v2-new"
 
 
-# 【修复下拉】监听新建按钮点击，点击就加载批次、病原体下拉选项
 @callback(
     Output("agent-v2-batch-selector", "options"),
     Output("agent-v2-pathogen-selector", "options"),
@@ -234,21 +255,12 @@ def load_dropdown_options(_):
     try:
         rt = get_agent_runtime()
     except Exception as e:
-        print(f"[load_dropdown_options] get_agent_runtime实例化失败: {e}")
         return [], []
-
     with rt.driver.session() as s:
         batches = list(s.run("MATCH (b:ExperimentBatch) RETURN b.id AS id, b.name AS name LIMIT 100"))
-        batch_opts = [
-            {"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']}
-            for r in batches if r['id']
-        ]
+        batch_opts = [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in batches if r['id']]
         pathogens = list(s.run("MATCH (p:Pathogen) RETURN p.pathogen_id AS id, p.name AS name LIMIT 100"))
-        path_opts = [
-            {"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']}
-            for r in pathogens if r['id']
-        ]
-    print(f"[load_dropdown_options] 批次数量:{len(batch_opts)} 病原体数量:{len(path_opts)}")
+        path_opts = [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in pathogens if r['id']]
     return batch_opts, path_opts
 
 
@@ -264,28 +276,31 @@ def fill_pathogen_id(pathogen_id):
 
 @callback(
     Output("agent-v2-s1-fields", "style"), Output("agent-v2-s2-fields", "style"), Output("agent-v2-i1-fields", "style"),
+    Output("agent-v2-i1-date-wrapper", "style"),
     Input("agent-v2-template", "value"),
 )
 def switch_task_template(template_id):
+    hidden = {"display": "none"}
+    shown = {"display": "block"}
     if template_id == "SCI-S2-EVIDENCE-PACKAGE-DRAFT":
-        return {"display": "none"}, {"display": "block"}, {"display": "none"}
+        return hidden, shown, hidden, hidden
     if template_id == "INT-I1-PERIODIC-BRIEF-DRAFT":
-        return {"display": "none"}, {"display": "none"}, {"display": "block"}
-    return {"display": "block"}, {"display": "none"}, {"display": "none"}
+        return hidden, hidden, shown, shown
+    if template_id == "INT-I2-UNLINKED-PROGRAM":
+        return hidden, hidden, hidden, hidden
+    if template_id == "INT-I3-CONFLICT-ANALYSIS":
+        return hidden, hidden, shown, hidden
+    return shown, hidden, hidden, hidden
 
 
-# ---------------------------任务列表：公共查询函数---------------------------
 def _query_task_list():
     identity = _current_identity()
     if not identity["id"]:
-        print("[_query_task_list] 当前用户identity为空，返回空列表")
         return []
     try:
         rt = get_agent_runtime()
     except Exception as e:
-        print(f"[_query_task_list] get_agent_runtime实例化失败: {e}")
         return []
-
     with rt.driver.session() as s:
         rows = list(s.run(
             "MATCH (t:AgentTask) RETURN t.task_id AS task_id, t.title AS title, t.domain AS domain, t.risk_level AS risk_level, t.status AS status, t.submitted_by AS submitted_by, toString(t.created_at) AS created_at ORDER BY t.created_at DESC LIMIT 100"
@@ -296,13 +311,10 @@ def _query_task_list():
         d["status_cn"] = STATUS_MAP.get(d.get("status"), d.get("status", "未知"))
         d["domain_cn"] = DOMAIN_MAP.get(d.get("domain"), d.get("domain", "未知"))
         d["risk_cn"] = RISK_MAP.get(d.get("risk_level"), d.get("risk_level", "未知"))
-        raw_time = d.get("created_at", "")
-        if raw_time and "T" in raw_time:
-            d["created_at"] = raw_time[:19].replace("T", " ")
+        d["created_at"] = _fmt_time(d.get("created_at", ""))
         d["action"] = "查看"
         d["delete"] = "删除"
         result_rows.append(d)
-    print(f"[_query_task_list] 查询到任务行数:{len(result_rows)}")
     return result_rows
 
 
@@ -313,7 +325,6 @@ _TRIGGER_BUTTONS = [
     "btn-agent-v2-takeover", "btn-agent-v2-provide-input"
 ]
 
-# 回调1：页面初始化加载表格（页面打开自动执行，不设置prevent_initial_call）
 @callback(
     Output("agent-v2-grid", "rowData"),
     Input("store-page-init", "data"),
@@ -321,7 +332,6 @@ _TRIGGER_BUTTONS = [
 def load_tasks_on_init(_):
     return _query_task_list()
 
-# 回调2：所有按钮点击后刷新表格，开启allow_duplicate=True，加上prevent_initial_call=True，避免初始化冲突
 @callback(
     Output("agent-v2-grid", "rowData", allow_duplicate=True),
     *[Input(b, "n_clicks") for b in _TRIGGER_BUTTONS],
@@ -351,76 +361,31 @@ def create_agent_task(_, template_id, batch_id, s2_phage, s2_host, pathogen_id, 
         return no_update, dbc.Alert("请先登录", color="danger"), no_update
     try:
         rt = get_agent_runtime()
-        # ---------- S1：批次完整性 ----------
         if template_id == "SCI-S1-BATCH-COMPLETENESS":
             if not batch_id:
                 return no_update, dbc.Alert("批次 ID 必填", color="danger"), no_update
-            task, _ = rt.s1_service.create_task(
-                experiment_batch_id=batch_id.strip(),
-                submitted_by=identity["id"],
-                user_role=identity["role"],
-            )
-        # ---------- S2：证据包草稿 ----------
+            task, _ = rt.s1_service.create_task(experiment_batch_id=batch_id.strip(), submitted_by=identity["id"], user_role=identity["role"])
         elif template_id == "SCI-S2-EVIDENCE-PACKAGE-DRAFT":
             if not s2_phage or not s2_host:
                 return no_update, dbc.Alert("噬菌体和宿主 ID 必填", color="danger"), no_update
-            raw_phage = s2_phage.strip()
-            raw_host = s2_host.strip()
+            raw_phage, raw_host = s2_phage.strip(), s2_host.strip()
             with rt.driver.session() as s:
-                p_rec = s.run(
-                    "MATCH (p:Phage) WHERE p.phage_id = $val OR p.name = $val "
-                    "RETURN p.phage_id AS id LIMIT 1",
-                    val=raw_phage,
-                ).single()
-                h_rec = s.run(
-                    "MATCH (h:HostStrain) "
-                    "WHERE h.host_strain_id = $val "
-                    "   OR h.name = $val "
-                    "   OR h.strain_name = $val "
-                    "   OR h.strain_label = $val "
-                    "RETURN h.host_strain_id AS id LIMIT 1",
-                    val=raw_host,
-                ).single()
+                p_rec = s.run("MATCH (p:Phage) WHERE p.phage_id = $val OR p.name = $val RETURN p.phage_id AS id LIMIT 1", val=raw_phage).single()
+                h_rec = s.run("MATCH (h:HostStrain) WHERE h.host_strain_id = $val OR h.name = $val OR h.strain_name = $val OR h.strain_label = $val RETURN h.host_strain_id AS id LIMIT 1", val=raw_host).single()
                 if not p_rec or not h_rec:
-                    msg = "⚠️ 对象不存在："
-                    if not p_rec:
-                        recent = s.run(
-                            "MATCH (p:Phage) "
-                            "RETURN coalesce(p.name, p.phage_id) AS name, p.phage_id AS id "
-                            "LIMIT 5"
-                        ).data()
-                        names = ", ".join([str(r['name']) for r in recent if r.get('name')])
-                        msg += f"\n- 未找到噬菌体 {raw_phage}（库中参考: {names or '空'}）"
-                    if not h_rec:
-                        recent_h = s.run(
-                            "MATCH (h:HostStrain) "
-                            "RETURN coalesce(h.strain_label, h.name, h.strain_name, h.host_strain_id) AS name "
-                            "LIMIT 5"
-                        ).data()
-                        names_h = ", ".join([str(r['name']) for r in recent_h if r.get('name')])
-                        msg += f"\n- 未找到宿主 {raw_host}（库中参考: {names_h or '空'}）"
-                    return no_update, dbc.Alert(msg, color="danger"), no_update
-                real_phage_id = p_rec["id"]
-                real_host_id = h_rec["id"]
-            task, _ = rt.s2_service.create_task(
-                phage_id=real_phage_id,
-                host_strain_id=real_host_id,
-                submitted_by=identity["id"],
-                user_role=identity["role"],
-            )
-        # ---------- I1：周期情报简报 ----------
+                    return no_update, dbc.Alert("对象不存在，请检查输入", color="danger"), no_update
+                real_phage_id, real_host_id = p_rec["id"], h_rec["id"]
+            task, _ = rt.s2_service.create_task(phage_id=real_phage_id, host_strain_id=real_host_id, submitted_by=identity["id"], user_role=identity["role"])
         elif template_id == "INT-I1-PERIODIC-BRIEF-DRAFT":
-            if identity["role"] not in {"analyst", "data_manager", "admin"}:
-                return no_update, dbc.Alert("无权创建", color="danger"), no_update
             if not pathogen_id or not date_from or not date_to:
                 return no_update, dbc.Alert("必填项缺失", color="danger"), no_update
-            task, _ = rt.i1_service.create_task(
-                pathogen_id=pathogen_id.strip(),
-                date_from=date_from,
-                date_to=date_to,
-                submitted_by=identity["id"],
-                user_role=identity["role"],
-            )
+            task, _ = rt.i1_service.create_task(pathogen_id=pathogen_id.strip(), date_from=date_from, date_to=date_to, submitted_by=identity["id"], user_role=identity["role"])
+        elif template_id == "INT-I2-UNLINKED-PROGRAM":
+            task, _ = rt.i2_service.create_task(submitted_by=identity["id"], user_role=identity["role"])
+        elif template_id == "INT-I3-CONFLICT-ANALYSIS":
+            if not pathogen_id:
+                return no_update, dbc.Alert("病原体 ID 必填", color="danger"), no_update
+            task, _ = rt.i3_service.create_task(pathogen_id=pathogen_id.strip(), submitted_by=identity["id"], user_role=identity["role"])
         else:
             return no_update, dbc.Alert("未知模板", color="danger"), no_update
         return False, dbc.Alert(f"任务已创建：{task.task_id}", color="success"), 1
@@ -474,12 +439,9 @@ def confirm_delete_task(confirm_n, cancel_n, task_id):
 
 def _render_artifact(a):
     status_color = {
-        ArtifactStatus.APPROVED: "success",
-        ArtifactStatus.RESULT_REVIEW: "warning",
-        ArtifactStatus.NEEDS_REVISION: "warning",
-        ArtifactStatus.PARTIALLY_APPROVED: "warning",
-        ArtifactStatus.REJECTED: "danger",
-        ArtifactStatus.SUPERSEDED: "secondary"
+        ArtifactStatus.APPROVED: "success", ArtifactStatus.RESULT_REVIEW: "warning",
+        ArtifactStatus.NEEDS_REVISION: "warning", ArtifactStatus.PARTIALLY_APPROVED: "warning",
+        ArtifactStatus.REJECTED: "danger", ArtifactStatus.SUPERSEDED: "secondary"
     }.get(a.status, "secondary")
     type_cn = ARTIFACT_TYPE_MAP.get(a.artifact_type.value, a.artifact_type.value)
     return dbc.Card(className="mb-2", children=[
@@ -518,24 +480,30 @@ def _render_artifact(a):
     Output("btn-agent-v2-takeover", "style"),
     Output("agent-v2-input-panel", "style"),
     Output("agent-v2-input-context", "children"),
+    Output("agent-v2-relation-create-box", "style"),
+    Output("agent-v2-rel-program", "options"),
+    Output("agent-v2-relation-list", "children"),
+    Output("agent-v2-relation-approve-box", "style"),
+    Output("agent-v2-relation-execute-box", "style"),
     Input("store-agent-v2-task-id", "data"),
     Input("btn-agent-v2-refresh", "n_clicks"),
 )
 def load_task_detail(task_id, _):
     hidden = {"display": "none"}
     shown = {"display": "inline-block"}
-    empty = ("", "", "", "", *([hidden] * 14), "")
+    empty = ("", "", "", "", *([hidden] * 14), "", "", hidden, [], "暂无关系变更申请。", hidden, hidden)
     if not task_id:
         return empty
     try:
         rt = get_agent_runtime()
         task = rt.task_repository.get(task_id)
         if task is None:
-            return (dbc.Alert("任务不存在", color="danger"), "", "", "", *([hidden] * 14), "")
+            return (dbc.Alert("任务不存在", color="danger"), "", "", "", *([hidden] * 14), "", "", hidden, [], "暂无", hidden, hidden)
         plan = rt.plan_repository.get(task.current_plan_id) if task.current_plan_id else None
         artifacts = rt.artifact_repository.list_for_task(task_id)
         status_cn = STATUS_MAP.get(task.status.value, task.status.value)
         risk_cn = RISK_MAP.get(task.risk_level.value, task.risk_level.value)
+        
         summary = html.Div([
             html.Div([html.B("任务 ID："), html.Code(task.task_id)]),
             html.Div([html.B("类型："), html.Span(getattr(task, "task_type", "未知"))]),
@@ -545,6 +513,7 @@ def load_task_detail(task_id, _):
             html.Div([html.B("发起人："), html.Span(task.submitted_by)]),
             html.Div([html.B("Correlation："), html.Code(task.correlation_id)]),
         ], style={"lineHeight": "2"})
+        
         if plan:
             plan_panel = html.Div([
                 html.Div([html.B("计划："), html.Code(plan.plan_id)]),
@@ -555,6 +524,7 @@ def load_task_detail(task_id, _):
             ])
         else:
             plan_panel = dbc.Alert("暂无计划", color="secondary")
+            
         if artifacts:
             families = {}
             for a in artifacts:
@@ -569,26 +539,30 @@ def load_task_detail(task_id, _):
             result_panel = html.Div(groups)
         else:
             result_panel = dbc.Alert("尚无执行结果", color="secondary")
+            
         try:
             events = rt.timeline_service.get_task_timeline(task_id, limit=200)
         except Exception:
             events = []
+            
         timeline = html.Div([
             html.Div([
                 html.Div([html.Code(e.get("event_type") or "?"), html.Span(f" · {e.get('actor_id') or '-'}", style={"color": "var(--c-text-muted)", "fontSize": "12px"})]),
                 html.Div(e.get("reason") or "", style={"fontSize": "12px"}),
-                html.Div(str(e.get("timestamp") or ""), style={"fontSize": "11px", "color": "var(--c-text-muted)"}),
+                html.Div(_fmt_time(e.get("timestamp")), style={"fontSize": "11px", "color": "var(--c-text-muted)"}),
             ], style={"borderLeft": "3px solid var(--c-primary)", "paddingLeft": "12px", "marginBottom": "10px"})
             for e in events
         ]) if events else html.Div("暂无审计事件", style={"color": "var(--c-text-muted)"})
+        
         is_reviewer = _current_identity()["role"] in {"data_manager", "admin"}
         plan_approve = shown if (task.status == TaskStatus.PLAN_REVIEW and is_reviewer) else hidden
-        execute = shown if task.status == TaskStatus.EXECUTING else hidden
+        execute = shown if task.status == TaskStatus.APPROVED else hidden
         is_result_review = (task.status == TaskStatus.RESULT_REVIEW and is_reviewer)
         has_failed_step = plan is not None and any(s.status == StepStatus.FAILED for s in plan.steps)
         has_revisable_artifact = any(a.status in {ArtifactStatus.NEEDS_REVISION, ArtifactStatus.PARTIALLY_APPROVED} for a in artifacts)
         takeover_visible = shown if task.status in {TaskStatus.EXECUTING, TaskStatus.WAITING_INPUT, TaskStatus.WAITING_APPROVAL} else hidden
         input_panel_style = shown if task.status == TaskStatus.WAITING_INPUT else hidden
+        
         scope = task.scope or {}
         last_input = scope.get("last_human_input")
         history_count = len(scope.get("human_input_history") or [])
@@ -601,6 +575,49 @@ def load_task_detail(task_id, _):
             ),
             html.Div([html.B("输入历史条数："), html.Span(str(history_count))]),
         ], style={"lineHeight": "1.8", "fontSize": "12px"})
+
+        # 关系面板状态更新
+        rel_create_style = hidden
+        rel_program_opts = []
+        rel_approve_style = hidden
+        rel_exec_style = hidden
+        
+        if task.task_type == "INT-I2-UNLINKED-PROGRAM" and task.status == TaskStatus.COMPLETED:
+            program_ids = []
+            for a in artifacts:
+                if a.artifact_type.value == "candidate_relation_report" and isinstance(a.content, dict):
+                    candidates = a.content.get("candidates", [])
+                    program_ids = [c["program_id"] for c in candidates if "program_id" in c]
+                    break
+            if program_ids:
+                rel_create_style = shown
+                rel_program_opts = [{"label": p, "value": p} for p in program_ids]
+
+        with rt.driver.session() as s:
+            rows = s.run("""
+                MATCH (r:RelationChangeRequest)
+                RETURN r.request_id AS id, r.source_id AS source, r.target_id AS target,
+                       r.status AS status, r.requested_by AS req_by, r.first_approver AS fa
+                ORDER BY r.created_at DESC LIMIT 10
+            """).data()
+        
+        rel_list_ui = html.Div("暂无关系变更申请。", style={"color": "var(--c-text-muted)"})
+        if rows:
+            list_items = []
+            for r in rows:
+                status_color = "warning" if r["status"] == "PENDING_REVIEW" else "success"
+                fa_info = f" | 第一审批人：{r['fa']}" if r['fa'] else ""
+                list_items.append(dbc.ListGroupItem([
+                    html.Div([html.B(f"{r['source']} -> {r['target']}"), dbc.Badge(r["status"], color=status_color, className="ms-2")]),
+                    html.Div(f"申请ID: {r['id']} | 发起人: {r['req_by']}{fa_info}", style={"fontSize": "12px", "color": "gray"})
+                ]))
+            rel_list_ui = dbc.ListGroup(list_items)
+            
+            # 显隐控制
+            if any(r["status"] == "PENDING_REVIEW" for r in rows):
+                rel_approve_style = shown
+            if any(r["status"] == "APPROVED" for r in rows):
+                rel_exec_style = shown
 
         return (
             summary, plan_panel, result_panel, timeline,
@@ -618,30 +635,86 @@ def load_task_detail(task_id, _):
             takeover_visible,
             input_panel_style,
             input_context,
+            rel_create_style, 
+            rel_program_opts, 
+            rel_list_ui,      
+            rel_approve_style,
+            rel_exec_style
         )
     except Exception as e:
-        return (dbc.Alert(f"渲染详情失败：{e}", color="danger"), "", "", "", *([hidden] * 14), "")
+        import traceback
+        traceback.print_exc()
+        return (dbc.Alert(f"渲染详情失败：{e}", color="danger"), "", "", "", *([hidden] * 14), "", "", hidden, [], "加载失败", hidden, hidden)
+
+
+@callback(
+    Output("agent-v2-feedback", "children", allow_duplicate=True),
+    Output("btn-agent-v2-refresh", "n_clicks", allow_duplicate=True),
+    Input("btn-agent-v2-create-rel", "n_clicks"),
+    Input("btn-agent-v2-approve-rel", "n_clicks"),
+    Input("btn-agent-v2-execute-rel", "n_clicks"),
+    State("store-agent-v2-task-id", "data"),
+    State("agent-v2-rel-program", "value"),
+    State("agent-v2-rel-pathogen", "value"),
+    prevent_initial_call=True,
+)
+def handle_relation_actions(create_n, approve_n, execute_n, task_id, sel_program, sel_pathogen):
+    trigger = ctx.triggered_id
+    identity = _current_identity()
+    print(f"🔥 关系操作触发: {trigger}, sel_program={sel_program}, sel_pathogen={sel_pathogen}")
+    try:
+        rt = get_agent_runtime()
+        
+        if trigger == "btn-agent-v2-create-rel":
+            if not sel_program or not sel_pathogen:
+                return dbc.Alert("请选择研发项目和输入病原体 ID", color="danger"), no_update
+            req = rt.relation_service.create_request(
+                source_id=sel_program,
+                target_id=sel_pathogen.strip(),
+                relation_type="TARGETS_PATHOGEN",
+                requested_by=identity["id"]
+            )
+            return dbc.Alert(f"申请已发起：{req.request_id}。请切换账号进行审批。", color="success"), 1
+            
+        elif trigger == "btn-agent-v2-approve-rel":
+            with rt.driver.session() as s:
+                rec = s.run("MATCH (r:RelationChangeRequest {status: 'PENDING_REVIEW'}) RETURN r.request_id AS id LIMIT 1").single()
+                if not rec:
+                    return dbc.Alert("没有待审批的申请", color="warning"), no_update
+                
+            msg = rt.relation_service.approve_request(request_id=rec["id"], approver_id=identity["id"])
+            return dbc.Alert(f"审批成功：{msg}", color="success"), 1
+
+        elif trigger == "btn-agent-v2-execute-rel":
+            with rt.driver.session() as s:
+                rec = s.run("MATCH (r:RelationChangeRequest {status: 'APPROVED'}) RETURN r.request_id AS id LIMIT 1").single()
+                if not rec:
+                    return dbc.Alert("没有已批准的申请", color="warning"), no_update
+                
+            msg = rt.relation_service.execute_request(request_id=rec["id"], executor_id=identity["id"])
+            return dbc.Alert(f"执行成功：{msg}", color="success"), 1
+            
+        return no_update, no_update
+    except Exception as e:
+        return dbc.Alert(f"操作失败：{e}", color="danger"), no_update
 
 
 def _build_payload(task):
     t = getattr(task, "task_type", "")
-    if t == "SCI-S1-BATCH-COMPLETENESS":
-        return {"experiment_batch_id": task.scope.get("experiment_batch_id", "")}
-    if t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT":
-        return {"phage_id": task.scope.get("phage_id", ""), "host_strain_id": task.scope.get("host_strain_id", "")}
-    if t == "INT-I1-PERIODIC-BRIEF-DRAFT":
-        return {"pathogen_id": task.scope.get("pathogen_id", ""), "date_from": task.scope.get("date_from", ""), "date_to": task.scope.get("date_to", "")}
+    if t == "SCI-S1-BATCH-COMPLETENESS": return {"experiment_batch_id": task.scope.get("experiment_batch_id", "")}
+    if t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT": return {"phage_id": task.scope.get("phage_id", ""), "host_strain_id": task.scope.get("host_strain_id", "")}
+    if t == "INT-I1-PERIODIC-BRIEF-DRAFT": return {"pathogen_id": task.scope.get("pathogen_id", ""), "date_from": task.scope.get("date_from", ""), "date_to": task.scope.get("date_to", "")}
+    if t == "INT-I3-CONFLICT-ANALYSIS": return {"pathogen_id": task.scope.get("pathogen_id", "")}
     return {}
 
 
 def _tool_version_for(task, rt):
     t = getattr(task, "task_type", "")
-    if t == "SCI-S1-BATCH-COMPLETENESS":
-        return rt.batch_tool.version
-    if t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT":
-        return rt.s2_draft_tool.version
-    if t == "INT-I1-PERIODIC-BRIEF-DRAFT":
-        return rt.i1_brief_tool.version
+    if t == "SCI-S1-BATCH-COMPLETENESS": return rt.batch_tool.version
+    if t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT": return rt.s2_draft_tool.version
+    if t == "INT-I1-PERIODIC-BRIEF-DRAFT": return rt.i1_brief_tool.version
+    if t == "INT-I2-UNLINKED-PROGRAM": return rt.i2_check_tool.version
+    if t == "INT-I3-CONFLICT-ANALYSIS": return rt.i3_conflict_tool.version
     return None
 
 
@@ -649,10 +722,13 @@ def _template_generated_by(task_type):
     return {
         "SCI-S1-BATCH-COMPLETENESS": "SCI-S1-TEMPLATE",
         "SCI-S2-EVIDENCE-PACKAGE-DRAFT": "SCI-S2-TEMPLATE",
-        "INT-I1-PERIODIC-BRIEF-DRAFT": "INT-I1-TEMPLATE"
+        "INT-I1-PERIODIC-BRIEF-DRAFT": "INT-I1-TEMPLATE",
+        "INT-I2-UNLINKED-PROGRAM": "INT-I2-TEMPLATE",
+        "INT-I3-CONFLICT-ANALYSIS": "INT-I3-TEMPLATE",
     }.get(task_type, "SYSTEM")
 
 
+# 批准计划后，不再自动调用 activate_approved_task
 @callback(
     Output("agent-v2-feedback", "children", allow_duplicate=True), Output("btn-agent-v2-refresh", "n_clicks", allow_duplicate=True),
     Input("btn-agent-v2-plan-approve", "n_clicks"), State("store-agent-v2-task-id", "data"), prevent_initial_call=True,
@@ -666,6 +742,7 @@ def approve_plan(_, task_id):
         task = rt.task_repository.get(task_id)
         if task is None or task.status != TaskStatus.PLAN_REVIEW:
             return dbc.Alert("不在 PLAN_REVIEW", color="warning"), no_update
+        
         approval = rt.approval_service.request_approval(
             task_id=task_id, approval_type=ApprovalType.PLAN, requested_by=task.assigned_agent,
             requested_from_role=identity["role"], plan_id=task.current_plan_id,
@@ -680,20 +757,13 @@ def approve_plan(_, task_id):
             task_id, approval_id=approval.approval_id,
             approval_validator=rt.approval_service.is_valid_approval, actor_id=identity["id"]
         )
-        t = getattr(task, "task_type", "")
-        if t == "SCI-S1-BATCH-COMPLETENESS":
-            rt.s1_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
-        elif t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT":
-            rt.s2_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
-        elif t == "INT-I1-PERIODIC-BRIEF-DRAFT":
-            rt.i1_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
-        else:
-            return dbc.Alert("未知任务类型", color="danger"), no_update
-        return dbc.Alert("已批准", color="success"), 1
+        
+        return dbc.Alert("计划已批准。请点击【开始执行任务】以创建快照并执行。", color="success"), 1
     except Exception as e:
         return dbc.Alert(f"批准失败：{e}", color="danger"), no_update
 
 
+# 执行任务前，如果状态是 APPROVED，先激活任务（生成 ContextSnapshot 并变为 EXECUTING）
 @callback(
     Output("agent-v2-feedback", "children", allow_duplicate=True), Output("btn-agent-v2-refresh", "n_clicks", allow_duplicate=True),
     Input("btn-agent-v2-execute", "n_clicks"), State("store-agent-v2-task-id", "data"), prevent_initial_call=True,
@@ -705,6 +775,16 @@ def execute_task(_, task_id):
         task = rt.task_repository.get(task_id)
         if task is None:
             return dbc.Alert("任务不存在", color="danger"), no_update
+            
+        if task.status == TaskStatus.APPROVED:
+            t = getattr(task, "task_type", "")
+            if t == "SCI-S1-BATCH-COMPLETENESS": task = rt.s1_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
+            elif t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT": task = rt.s2_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
+            elif t == "INT-I1-PERIODIC-BRIEF-DRAFT": task = rt.i1_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
+            elif t == "INT-I2-UNLINKED-PROGRAM": task = rt.i2_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
+            elif t == "INT-I3-CONFLICT-ANALYSIS": task = rt.i3_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
+            else: return dbc.Alert("未知任务类型", color="danger"), no_update
+
         plan = rt.plan_repository.get(task.current_plan_id)
         if plan is None or not plan.steps:
             return dbc.Alert("无可执行步骤", color="danger"), no_update
@@ -715,6 +795,7 @@ def execute_task(_, task_id):
         tool_version = step.tool_version or _tool_version_for(task, rt)
         if tool_version is None:
             return dbc.Alert("未知类型，无法执行", color="danger"), no_update
+        
         artifact = rt.execution_service.execute_step(
             task_id=task_id, step_id=step.step_id, payload=payload,
             user_id=identity["id"], user_role=identity["role"], tool_version=tool_version
@@ -784,8 +865,10 @@ def review_result(approve_n, partial_n, reject_n, reject_final_n, task_id, reaso
     Input("btn-agent-v2-pause", "n_clicks"), Input("btn-agent-v2-resume", "n_clicks"), Input("btn-agent-v2-cancel", "n_clicks"),
     State("store-agent-v2-task-id", "data"), State("agent-v2-intervention-reason", "value"), prevent_initial_call=True,
 )
-def dispatch_action(*_, task_id=None, reason=None):
+def dispatch_action(retry_n, revise_n, replan_n, pause_n, resume_n, cancel_n, task_id, reason):
     trigger = ctx.triggered_id
+    print(f"🚀 触发动作: {trigger} | 任务ID: {task_id} | 原因: {reason}")
+
     if not trigger or not task_id:
         return no_update, no_update
     if not reason or not reason.strip():
@@ -842,7 +925,10 @@ def dispatch_action(*_, task_id=None, reason=None):
             return no_update, no_update
         return dbc.Alert(msg, color="success"), 1
     except Exception as e:
-        return dbc.Alert(f"操作失败：{e}", color="danger"), no_update
+        import traceback
+        traceback.print_exc()
+        print(f"🚨 [生成修订版报错] {e}")
+        return dbc.Alert(f"操作失败：{str(e)}", color="danger"), no_update
 
 
 @callback(

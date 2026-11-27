@@ -182,10 +182,40 @@ _INT_I1_CONTRACT = ModelInputContract(
     date_range_fields=("date_from", "date_to"),
 )
 
+_INT_I2_CONTRACT = ModelInputContract(
+    scenario_id="INT-I2-UNLINKED-PROGRAM",
+    tool_id="intelligence.unlinked_program_check",
+    tool_version="0.1",
+    contract_version="i2-contract-0.1",
+    description="I2 未关联项目检查的输入契约（无需额外输入）",
+    required_fields=(),
+    min_source_count=0,
+    allowed_trust_levels=frozenset(),
+)
+
+_INT_I3_CONTRACT = ModelInputContract(
+    scenario_id="INT-I3-CONFLICT-ANALYSIS",
+    tool_id="intelligence.conflict_analysis",
+    tool_version="0.1",
+    contract_version="i3-contract-0.1",
+    description="I3 冲突分析的输入契约",
+    required_fields=(
+        FieldRule(
+            name="pathogen_id",
+            type_="string",
+            required=True,
+            min_length=1,
+            max_length=128,
+            description="病原体 ID",
+        ),
+    ),
+    min_source_count=0,
+    allowed_trust_levels=frozenset(),
+)
 
 _CONTRACTS: Dict[Tuple[str, str], ModelInputContract] = {
     (c.tool_id, c.tool_version): c
-    for c in (_SCI_S1_CONTRACT, _SCI_S2_CONTRACT, _INT_I1_CONTRACT)
+    for c in (_SCI_S1_CONTRACT, _SCI_S2_CONTRACT, _INT_I1_CONTRACT, _INT_I2_CONTRACT, _INT_I3_CONTRACT)
 }
 
 

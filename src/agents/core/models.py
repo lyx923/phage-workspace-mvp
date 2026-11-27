@@ -112,6 +112,7 @@ class ArtifactType(str, Enum):
     INTELLIGENCE_BRIEF_DRAFT = "intelligence_brief_draft"
     CONFLICT_REPORT = "conflict_report"
     FINAL_REPORT = "final_report"
+    CANDIDATE_RELATION_REPORT = "candidate_relation_report"
 
 
 class ArtifactStatus(str, Enum):
@@ -531,3 +532,24 @@ class AgentToolCall:
         result = asdict(self)
         result["execution_status"] = self.execution_status.value
         return result
+
+class RelationRequestStatus(str, Enum):
+    DRAFT = "DRAFT"
+    PENDING_REVIEW = "PENDING_REVIEW"
+    APPROVED = "APPROVED"
+    EXECUTED = "EXECUTED"
+    REJECTED = "REJECTED"
+
+@dataclass
+class RelationChangeRequest:
+    request_id: str
+    source_id: str           # 例如 program_id
+    target_id: str           # 例如 pathogen_id
+    relation_type: str       # 目前只允许 "TARGETS_PATHOGEN"
+    requested_by: str
+    status: RelationRequestStatus = RelationRequestStatus.DRAFT
+    first_approver: Optional[str] = None
+    second_approver: Optional[str] = None
+    created_at: str = field(default_factory=utc_now_iso)
+    executed_at: Optional[str] = None
+    correlation_id: Optional[str] = None

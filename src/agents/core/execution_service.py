@@ -75,6 +75,7 @@ _ARTIFACT_TYPE_MAP = {
     "draft_claim": ArtifactType.DRAFT_CLAIM,
     "draft_evidence_package": ArtifactType.DRAFT_EVIDENCE_PACKAGE,
     "intelligence_brief_draft": ArtifactType.INTELLIGENCE_BRIEF_DRAFT,
+    "candidate_relation_report": ArtifactType.CANDIDATE_RELATION_REPORT,
     "conflict_report": ArtifactType.CONFLICT_REPORT,
     "final_report": ArtifactType.FINAL_REPORT,
 }
