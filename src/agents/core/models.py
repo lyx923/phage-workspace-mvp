@@ -517,25 +517,57 @@ class AgentToolCall:
         result["execution_status"] = self.execution_status.value
         return result
 
+
 class RelationRequestStatus(str, Enum):
     DRAFT = "DRAFT"
     PENDING_REVIEW = "PENDING_REVIEW"
     APPROVED = "APPROVED"
     EXECUTED = "EXECUTED"
     REJECTED = "REJECTED"
-    WITHDRAWN = "WITHDRAWN"  # 🌟 新增：已撤回
+    WITHDRAWN = "WITHDRAWN"
+
 
 @dataclass
 class RelationChangeRequest:
     request_id: str
-    source_id: str           # 例如 program_id
-    target_id: str           # 例如 pathogen_id
-    relation_type: str       # 目前只允许 "TARGETS_PATHOGEN"
+    source_id: str           
+    target_id: str           
+    relation_type: str       
     requested_by: str
     status: RelationRequestStatus = RelationRequestStatus.DRAFT
     first_approver: Optional[str] = None
     second_approver: Optional[str] = None
     created_at: str = field(default_factory=utc_now_iso)
-    expires_at: Optional[str] = None # 🌟 新增：过期时间
+    expires_at: Optional[str] = None 
     executed_at: Optional[str] = None
     correlation_id: Optional[str] = None
+
+
+# 🌟 新增：PRD 12.7 & 12.8 数据模型
+class ModelEligibilityStatus(str, Enum):
+    ELIGIBLE = "ELIGIBLE"
+    INELIGIBLE = "INELIGIBLE"
+
+
+@dataclass
+class ModelEligibilityAssessment:
+    assessment_id: str
+    model_id: str
+    model_version: str
+    eligibility_status: ModelEligibilityStatus
+    blocking_reasons: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    assessed_at: str = field(default_factory=utc_now_iso)
+    assessed_by: str = "SYSTEM"
+    context_snapshot_id: Optional[str] = None
+
+
+@dataclass
+class ModelInputSnapshot:
+    snapshot_id: str
+    assessment_id: str
+    model_version: str
+    schema_version: str
+    input_hash: str
+    created_at: str = field(default_factory=utc_now_iso)
+    created_by: str = "SYSTEM"

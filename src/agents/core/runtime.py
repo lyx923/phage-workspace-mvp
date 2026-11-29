@@ -33,6 +33,7 @@ from .retry_policy import RetryPolicy
 from .scientific_s1_service import ScientificS1Service
 from .scientific_s2_service import ScientificS2Service
 from .scientific_s3_service import ScientificS3Service
+from .scientific_s3_compare_service import ScientificS3CompareService # 🌟 新增
 from .step_retry_service import AgentStepRetryService
 from .task_service import AgentTaskService
 from .timeline_service import AgentTimelineService
@@ -43,9 +44,10 @@ from src.agents.tools.intelligence_read_tools import (
 )
 from src.agents.tools.scientific_read_tools import BatchCompletenessTool
 from src.agents.tools.scientific_draft_tools import EvidencePackageDraftTool
+from src.agents.tools.scientific_compare_tools import BiofilmAssayCompareTool # 🌟 新增
 from src.agents.tools.test_model_tool import EchoTestModelTool
 from src.agents.tools.deepseek_summary_tool import DeepSeekSummaryTool
-from src.agents.tools.intelligence_draft_tools import DeepSeekIntelBriefTool # 🌟 新增：导入情报大模型工具
+from src.agents.tools.intelligence_draft_tools import DeepSeekIntelBriefTool
 from .relation_change_service import RelationChangeService
 from .test_router_service import TestRouterService
 
@@ -105,7 +107,8 @@ class AgentRuntime:
         self.s2_draft_tool = EvidencePackageDraftTool(query_runner=_query_runner)
         self.echo_tool = EchoTestModelTool(query_runner=_query_runner)
         self.deepseek_summary_tool = DeepSeekSummaryTool(query_runner=_query_runner)
-        self.intel_brief_tool = DeepSeekIntelBriefTool(query_runner=_query_runner) # 🌟 新增：实例化情报大模型工具
+        self.intel_brief_tool = DeepSeekIntelBriefTool(query_runner=_query_runner)
+        self.biofilm_compare_tool = BiofilmAssayCompareTool(query_runner=_query_runner) # 🌟 新增
 
         # 将工具实例组装成字典
         self.tools = {
@@ -116,7 +119,8 @@ class AgentRuntime:
             self.s2_draft_tool.tool_id: self.s2_draft_tool,
             self.echo_tool.tool_id: self.echo_tool,
             self.deepseek_summary_tool.tool_id: self.deepseek_summary_tool,
-            self.intel_brief_tool.tool_id: self.intel_brief_tool, # 🌟 新增：加入字典
+            self.intel_brief_tool.tool_id: self.intel_brief_tool,
+            self.biofilm_compare_tool.tool_id: self.biofilm_compare_tool, # 🌟 新增
         }
 
         # 注册工具定义
@@ -183,7 +187,6 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.deepseek_summary_tool:DeepSeekSummaryTool",
             permission_resource="EvidencePackage", permission_action="create",
         )
-        # 🌟 新增：情报简报大模型工具定义
         intel_brief_definition = ToolDefinition(
             tool_id=self.intel_brief_tool.tool_id, name="DeepSeek 情报简报总结", domain=Domain.INTELLIGENCE,
             version=self.intel_brief_tool.version, description="大模型写简报", access_mode="read",
@@ -193,12 +196,22 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.intelligence_draft_tools:DeepSeekIntelBriefTool",
             permission_resource="IntelligenceBriefDraft", permission_action="create",
         )
-        
+        # 🌟 新增：生物膜对比工具定义
+        compare_definition = ToolDefinition(
+            tool_id=self.biofilm_compare_tool.tool_id, name="生物膜对比工具", domain=Domain.SCIENTIFIC,
+            version=self.biofilm_compare_tool.version, description="比对生物膜数据", access_mode="read",
+            allowed_object_types=frozenset({"BiofilmAssay", "Phage"}),
+            allowed_roles=frozenset({"researcher", "data_manager", "admin"}), risk_level=RiskLevel.R1,
+            approval_required=False, max_results=500, timeout_seconds=30, audit_required=True, enabled=True,
+            implementation_ref="src.agents.tools.scientific_compare_tools:BiofilmAssayCompareTool",
+            permission_resource="ExperimentBatch", permission_action="read",
+        )
+
         self.tool_registry = ToolRegistry(
             version="0.3", 
             tools=[
                 scientific_definition, intelligence_definition, i2_definition, i3_definition, 
-                s2_definition, echo_definition, summary_definition, intel_brief_definition
+                s2_definition, echo_definition, summary_definition, intel_brief_definition, compare_definition
             ]
         )
 
@@ -258,6 +271,7 @@ class AgentRuntime:
         self.s1_service = ScientificS1Service(self)
         self.s2_service = ScientificS2Service(self)
         self.s3_service = ScientificS3Service(self)
+        self.s3_compare_service = ScientificS3CompareService(self) # 🌟 新增
         self.i1_service = IntelligenceI1Service(self)
         self.i2_service = IntelligenceI2Service(self)
         self.i3_service = IntelligenceI3Service(self)

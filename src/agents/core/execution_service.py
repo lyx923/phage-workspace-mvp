@@ -1,6 +1,8 @@
 # src/agents/core/execution_service.py
 """受控 Agent 最小执行器。"""
 import time
+import json
+import hashlib
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Callable, Dict, Optional
@@ -201,6 +203,83 @@ class AgentExecutionService:
             context_snapshot=snapshot,
             correlation_id=task.correlation_id,
         )
+
+        # 🌟 新增：PRD 12.7 & 12.8 持久化准入评估与不可变输入快照
+        assessment_id = f"ASSESS-{uuid4().hex[:12].upper()}"
+        snapshot_id = f"SNAP-{uuid4().hex[:12].upper()}"
+        
+        payload_str = json.dumps(payload, sort_keys=True, default=str)
+        payload_hash = hashlib.sha256(payload_str.encode()).hexdigest()
+        
+        driver = getattr(self.task_repository, "driver", None)
+        if driver:
+            with driver.session() as s:
+                s.run("""
+                    MATCH (t:AgentTask {task_id: $task_id})
+                    CREATE (a:ModelEligibilityAssessment {
+                        assessment_id: $assessment_id,
+                        model_id: $model_id,
+                        model_version: $model_version,
+                        eligibility_status: $eligibility_status,
+                        blocking_reasons_json: $blocking_reasons,
+                        warnings_json: $warnings,
+                        assessed_at: $assessed_at,
+                        assessed_by: $assessed_by,
+                        context_snapshot_id: $context_snapshot_id
+                    })
+                    CREATE (snap:ModelInputSnapshot {
+                        snapshot_id: $snapshot_id,
+                        assessment_id: $assessment_id,
+                        model_version: $model_version,
+                        schema_version: $schema_version,
+                        input_hash: $input_hash,
+                        created_at: $created_at,
+                        created_by: $created_by
+                    })
+                    CREATE (t)-[:HAS_ELIGIBILITY_ASSESSMENT]->(a)
+                    CREATE (a)-[:HAS_INPUT_SNAPSHOT]->(snap)
+                """, 
+                task_id=task.task_id,
+                assessment_id=assessment_id,
+                model_id=step.tool_id,
+                model_version=planned_tool_version,
+                eligibility_status=admission.outcome.value,
+                blocking_reasons=json.dumps([v.message for v in admission.violations], ensure_ascii=False),
+                warnings=json.dumps([], ensure_ascii=False),
+                assessed_at=admission.evaluated_at,
+                assessed_by=task.assigned_agent,
+                context_snapshot_id=snapshot.context_snapshot_id,
+                snapshot_id=snapshot_id,
+                schema_version=snapshot.schema_version,
+                input_hash=payload_hash,
+                created_at=_utc_now_iso(),
+                created_by=task.assigned_agent
+                )
+            
+            self.audit_writer(
+                action_type="MODEL_ELIGIBILITY_ASSESS",
+                object_type="ModelEligibilityAssessment",
+                object_id=assessment_id,
+                actor_id=task.assigned_agent,
+                correlation_id=task.correlation_id,
+                domain=task.domain.value,
+                task_id=task.task_id,
+                step_id=step.step_id,
+                delta={"status": admission.outcome.value, "violations": [v.to_dict() for v in admission.violations]},
+                reason="模型输入契约校验与准入评估"
+            )
+            self.audit_writer(
+                action_type="MODEL_INPUT_SNAPSHOT_CREATE",
+                object_type="ModelInputSnapshot",
+                object_id=snapshot_id,
+                actor_id=task.assigned_agent,
+                correlation_id=task.correlation_id,
+                domain=task.domain.value,
+                task_id=task.task_id,
+                step_id=step.step_id,
+                delta={"input_hash": payload_hash},
+                reason="生成不可变模型输入快照"
+            )
 
         executing_step = replace(step, status=StepStatus.EXECUTING, started_at=_utc_now_iso())
         executing_step = self.step_repository.save(executing_step)

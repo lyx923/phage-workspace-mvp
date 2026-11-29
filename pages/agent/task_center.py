@@ -89,6 +89,7 @@ TASK_TEMPLATE_OPTIONS = [
     {"label": "科学域：实验批次完整性检查（SCI-S1）", "value": "SCI-S1-BATCH-COMPLETENESS"},
     {"label": "科学域：证据包草稿（SCI-S2）", "value": "SCI-S2-EVIDENCE-PACKAGE-DRAFT"},
     {"label": "科学域：智能证据总结（SCI-S3）", "value": "SCI-S3-EVIDENCE-SUMMARY"},
+    {"label": "科学域：生物膜实验结果对比（SCI-S3-COMPARE）", "value": "SCI-S3-EXPERIMENT-COMPARISON"}, # 🌟 新增
     {"label": "情报域：周期情报简报草稿（INT-I1）", "value": "INT-I1-PERIODIC-BRIEF-DRAFT"},
     {"label": "情报域：未关联项目检查（INT-I2）", "value": "INT-I2-UNLINKED-PROGRAM"},
     {"label": "情报域：多来源冲突分析（INT-I3）", "value": "INT-I3-CONFLICT-ANALYSIS"},
@@ -143,6 +144,39 @@ layout = html.Div([
     ]),
 
     html.Div(id="agent-v2-feedback"),
+    
+    dbc.Card(className="mb-3 shadow-sm", children=[
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("领域", size="sm"),
+                    dcc.Dropdown(id="filter-domain", placeholder="全部领域", clearable=True, options=[
+                        {"label": "科学域", "value": "scientific"},
+                        {"label": "情报域", "value": "intelligence"},
+                    ])
+                ], width=3),
+                dbc.Col([
+                    dbc.Label("风险", size="sm"),
+                    dcc.Dropdown(id="filter-risk", placeholder="全部风险", clearable=True, options=[
+                        {"label": "R0 只读", "value": "R0"},
+                        {"label": "R1 分析", "value": "R1"},
+                        {"label": "R2 候选", "value": "R2"},
+                        {"label": "R3 正式", "value": "R3"},
+                    ])
+                ], width=3),
+                dbc.Col([
+                    dbc.Label("状态", size="sm"),
+                    dcc.Dropdown(id="filter-status", placeholder="全部状态", clearable=True, options=[
+                        {"label": v, "value": k} for k, v in STATUS_MAP.items()
+                    ])
+                ], width=4),
+                dbc.Col([
+                    dbc.Button("应用筛选", id="btn-agent-v2-filter", color="secondary", className="mt-4 w-100")
+                ], width=2)
+            ])
+        ])
+    ]),
+
     html.Div(className="surface-card", children=[
         dag.AgGrid(
             id="agent-v2-grid", columnDefs=TASK_COLUMNS, rowData=[],
@@ -150,32 +184,23 @@ layout = html.Div([
             style={"height": None, "minHeight": "400px"},
         ),
     ]),
+    
     dbc.Offcanvas(
         id="agent-v2-create-drawer", title="创建 Agent 任务",
         placement="end", is_open=False, style={"width": "480px"},
         children=[
             dbc.Label("任务模板 *"),
-            dcc.Dropdown(
-                id="agent-v2-template",
-                options=TASK_TEMPLATE_OPTIONS,
-                value="SCI-S1-BATCH-COMPLETENESS",
-                clearable=False,
-                style={"marginBottom": "16px"},
-            ),
+            dcc.Dropdown(id="agent-v2-template", options=TASK_TEMPLATE_OPTIONS, value="SCI-S1-BATCH-COMPLETENESS", clearable=False, style={"marginBottom": "16px"}),
             html.Div(id="agent-v2-s1-fields", children=[
-                dbc.Label("实验批次 ID *"),
-                dbc.Input(id="agent-v2-batch-id", placeholder="可直接输入，或从下方选择"),
+                dbc.Label("实验批次 ID *"), dbc.Input(id="agent-v2-batch-id", placeholder="可直接输入，或从下方选择"),
                 dcc.Dropdown(id="agent-v2-batch-selector", placeholder="从现有批次中选择...", options=[], clearable=False, style={"marginTop": "8px", "fontSize": "12px"}),
             ]),
             html.Div(id="agent-v2-s2-fields", style={"display": "none"}, children=[
-                dbc.Label("噬菌体 ID / 名称 *"),
-                dbc.Input(id="agent-v2-s2-phage-id", placeholder="例如 PHAGE-cp-p-ec-23086 或 cp-p-ec-23086"),
-                dbc.Label("宿主菌株 ID / 标签 *", style={"marginTop": "16px"}),
-                dbc.Input(id="agent-v2-s2-host-id", placeholder="例如 B-KP1 或 host_strain_id"),
+                dbc.Label("噬菌体 ID / 名称 *"), dbc.Input(id="agent-v2-s2-phage-id", placeholder="例如 PHAGE-cp-p-ec-23086 或 cp-p-ec-23086"),
+                dbc.Label("宿主菌株 ID / 标签 *", style={"marginTop": "16px"}), dbc.Input(id="agent-v2-s2-host-id", placeholder="例如 B-KP1 或 host_strain_id"),
             ]),
             html.Div(id="agent-v2-i1-fields", style={"display": "none"}, children=[
-                dbc.Label("病原体 ID *"),
-                dbc.Input(id="agent-v2-pathogen-id", placeholder="可直接输入，或从下方选择"),
+                dbc.Label("病原体 ID *"), dbc.Input(id="agent-v2-pathogen-id", placeholder="可直接输入，或从下方选择"),
                 dcc.Dropdown(id="agent-v2-pathogen-selector", placeholder="从现有病原体中选择...", options=[], clearable=False, style={"marginTop": "8px", "fontSize": "12px", "marginBottom": "16px"}),
                 html.Div(id="agent-v2-i1-date-wrapper", children=[
                     dbc.Label("开始日期 *"), dbc.Input(id="agent-v2-date-from", type="date"),
@@ -218,66 +243,85 @@ layout = html.Div([
             ]),
         ]
     ),
+    
     dbc.Offcanvas(
         id="agent-v2-detail-drawer", title="Agent 任务详情",
-        placement="end", is_open=False, style={"width": "840px"},
+        placement="end", is_open=False, style={"width": "1100px"},
         children=[
             html.Div(id="agent-v2-detail-summary"), html.Hr(),
-            html.H6("计划与审核"), html.Div(id="agent-v2-plan-panel"), html.Hr(),
-            html.H6("执行与结果（含版本链）"), html.Div(id="agent-v2-result-panel"), html.Hr(),
-            html.H6("干预操作（原因必填）"),
-            dbc.Textarea(id="agent-v2-intervention-reason", placeholder="操作原因...", className="mb-2"),
-            html.Div([
-                html.Button("批准计划", id="btn-agent-v2-plan-approve", className="btn-primary-custom me-2", style={"display": "none"}),
-                html.Button("开始执行任务", id="btn-agent-v2-execute", className="btn-primary-custom me-2", style={"display": "none"}),
-                html.Button("批准结果", id="btn-agent-v2-result-approve", className="btn-primary-custom me-2", style={"display": "none"}),
-                html.Button("部分批准", id="btn-agent-v2-result-partial", className="btn-outline-custom me-2", style={"display": "none"}),
-                html.Button("退回修订", id="btn-agent-v2-result-reject", className="btn-outline-custom me-2", style={"display": "none"}),
-                html.Button("拒绝结果", id="btn-agent-v2-result-reject-final", className="btn-danger-custom me-2", style={"display": "none"}),
-                html.Button("重试失败步骤", id="btn-agent-v2-retry", className="btn-outline-custom me-2", style={"display": "none"}),
-                html.Button("生成结果修订版", id="btn-agent-v2-revise", className="btn-primary-custom me-2", style={"display": "none"}),
-                html.Button("生成修订计划", id="btn-agent-v2-replan", className="btn-outline-custom me-2", style={"display": "none"}),
-                html.Button("暂停", id="btn-agent-v2-pause", className="btn-outline-custom me-2", style={"display": "none"}),
-                html.Button("恢复", id="btn-agent-v2-resume", className="btn-outline-custom me-2", style={"display": "none"}),
-                html.Button("人工接管", id="btn-agent-v2-takeover", className="btn-danger-custom me-2", style={"display": "none"}),
-                html.Button("取消任务", id="btn-agent-v2-cancel", className="btn-danger-custom", style={"display": "none"}),
-            ], style={"display": "flex", "flexWrap": "wrap", "gap": "8px"}),
-            html.Div(id="agent-v2-input-panel", style={"display": "none"}, children=[
-                html.Hr(),
-                html.H6([html.I(className="bi bi-pencil-square me-2"), "人工补充输入"]),
-                html.Div(id="agent-v2-input-context", style={"marginBottom": "12px"}),
-                dbc.Label("补充输入（JSON 对象）*"),
-                dbc.Textarea(id="agent-v2-input-json", placeholder='例如 {"experiment_batch_id": "BATCH-20261115-013"}', className="mb-2", style={"fontFamily": "monospace", "fontSize": "12px", "minHeight": "100px"}),
-                html.Button("提交补充输入并继续执行", id="btn-agent-v2-provide-input", className="btn-primary-custom"),
+            
+            dbc.Row([
+                dbc.Col([
+                    html.H6("📋 计划与审核", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
+                    html.Div(id="agent-v2-plan-panel", style={"fontSize": "13px"}),
+                ], width=3, style={"borderRight": "1px solid #e0e0e0"}),
+                
+                dbc.Col([
+                    html.H6("🎯 执行与结果（含版本链）", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
+                    html.Div(id="agent-v2-result-panel"),
+                    html.Hr(),
+                    html.H6("🧠 模型准入检查记录", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
+                    html.Div(id="agent-v2-eligibility-panel"),
+                ], width=5, style={"borderRight": "1px solid #e0e0e0"}),
+                
+                dbc.Col([
+                    html.H6("🛠️ 干预操作（原因必填）", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
+                    dbc.Textarea(id="agent-v2-intervention-reason", placeholder="操作原因...", className="mb-2", style={"fontSize": "12px", "minHeight": "60px"}),
+                    html.Div([
+                        html.Button("批准计划", id="btn-agent-v2-plan-approve", className="btn-primary-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("开始执行任务", id="btn-agent-v2-execute", className="btn-primary-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("批准结果", id="btn-agent-v2-result-approve", className="btn-primary-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("部分批准", id="btn-agent-v2-result-partial", className="btn-outline-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("退回修订", id="btn-agent-v2-result-reject", className="btn-outline-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("拒绝结果", id="btn-agent-v2-result-reject-final", className="btn-danger-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("重试失败步骤", id="btn-agent-v2-retry", className="btn-outline-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("生成结果修订版", id="btn-agent-v2-revise", className="btn-primary-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("生成修订计划", id="btn-agent-v2-replan", className="btn-outline-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("暂停", id="btn-agent-v2-pause", className="btn-outline-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("恢复", id="btn-agent-v2-resume", className="btn-outline-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("人工接管", id="btn-agent-v2-takeover", className="btn-danger-custom me-2 mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                        html.Button("取消任务", id="btn-agent-v2-cancel", className="btn-danger-custom mb-2", style={"display": "none", "fontSize": "12px", "padding": "4px 8px"}),
+                    ], style={"display": "flex", "flexWrap": "wrap", "gap": "4px"}),
+                    
+                    html.Div(id="agent-v2-input-panel", style={"display": "none"}, children=[
+                        html.Hr(),
+                        html.H6([html.I(className="bi bi-pencil-square me-2"), "人工补充输入"], style={"fontSize": "14px"}),
+                        html.Div(id="agent-v2-input-context", style={"marginBottom": "12px", "fontSize": "12px"}),
+                        dbc.Textarea(id="agent-v2-input-json", placeholder='例如 {"experiment_batch_id": "BATCH-20261115-013"}', className="mb-2", style={"fontFamily": "monospace", "fontSize": "12px", "minHeight": "80px"}),
+                        html.Button("提交补充输入并继续执行", id="btn-agent-v2-provide-input", className="btn-primary-custom w-100", style={"fontSize": "12px"}),
+                    ]),
+                    
+                    html.Hr(), 
+                    html.Div(id="agent-v2-relation-panel", children=[
+                        html.H6("🔗 关系变更申请列表", style={"color": "var(--c-primary)", "fontSize": "14px", "fontWeight": "bold"}),
+                        html.Div(id="agent-v2-relation-create-box", style={"display": "none"}, children=[
+                            dbc.Row([
+                                dbc.Col(dcc.Dropdown(id="agent-v2-rel-program", placeholder="选择未关联项目", style={"fontSize": "12px"}), width=12, className="mb-1"),
+                                dbc.Col(dbc.Input(id="agent-v2-rel-pathogen", placeholder="输入目标病原体 ID", style={"fontSize": "12px"}), width=12, className="mb-1"),
+                                dbc.Col(html.Button("发起申请", id="btn-agent-v2-create-rel", className="btn-primary-custom w-100", style={"fontSize": "12px"}), width=12)
+                            ])
+                        ]),
+                        html.Div(id="agent-v2-relation-list", children="暂无关系变更申请。", style={"color": "var(--c-text-muted)", "fontSize": "12px"}),
+                        html.Div(id="agent-v2-relation-approve-box", style={"display": "none"}, children=[
+                            html.Button("审批第一条待处理申请", id="btn-agent-v2-approve-rel", className="btn-outline-custom mt-2 w-100", style={"fontSize": "12px"})
+                        ]),
+                        html.Div(id="agent-v2-relation-execute-box", style={"display": "none"}, children=[
+                            html.Button("执行第一条已批准申请", id="btn-agent-v2-execute-rel", className="btn-primary-custom mt-2 w-100", style={"fontSize": "12px"})
+                        ]),
+                        html.Div(id="agent-v2-relation-withdraw-box", style={"display": "none"}, children=[ 
+                            html.Button("撤回我发起的最新申请", id="btn-agent-v2-withdraw-rel", className="btn-danger-custom mt-2 w-100", style={"fontSize": "12px"})
+                        ])
+                    ]),
+                    
+                    html.Hr(), 
+                    html.H6("⏱️ 审计时间线", style={"color": "var(--c-primary)", "fontSize": "14px", "fontWeight": "bold"}),
+                    html.Div(id="agent-v2-timeline", style={"maxHeight": "300px", "overflowY": "auto"}),
+                ], width=4),
             ]),
-            html.Hr(), 
-            html.Div(id="agent-v2-relation-panel", children=[
-                html.Div(id="agent-v2-relation-create-box", style={"display": "none"}, children=[
-                    html.H6("🔗 发起关系变更申请", style={"color": "var(--c-primary)"}),
-                    dbc.Row([
-                        dbc.Col(dcc.Dropdown(id="agent-v2-rel-program", placeholder="选择未关联项目"), width=4),
-                        dbc.Col(dbc.Input(id="agent-v2-rel-pathogen", placeholder="输入目标病原体 ID"), width=4),
-                        dbc.Col(html.Button("发起申请", id="btn-agent-v2-create-rel", className="btn-primary-custom"), width=4)
-                    ], className="mb-3")
-                ]),
-                html.H6("📋 关系变更申请列表", style={"marginTop": "20px", "color": "var(--c-primary)"}),
-                html.Div(id="agent-v2-relation-list", children="暂无关系变更申请。", style={"color": "var(--c-text-muted)"}),
-                html.Div(id="agent-v2-relation-approve-box", style={"display": "none"}, children=[
-                    html.Button("审批第一条待处理申请", id="btn-agent-v2-approve-rel", className="btn-outline-custom mt-2 me-2")
-                ]),
-                html.Div(id="agent-v2-relation-execute-box", style={"display": "none"}, children=[
-                    html.Button("执行第一条已批准申请", id="btn-agent-v2-execute-rel", className="btn-primary-custom mt-2 me-2")
-                ]),
-                html.Div(id="agent-v2-relation-withdraw-box", style={"display": "none"}, children=[ 
-                    html.Button("撤回我发起的最新申请", id="btn-agent-v2-withdraw-rel", className="btn-danger-custom mt-2")
-                ])
-            ]),
-            html.Hr(), html.H6("审计时间线"), html.Div(id="agent-v2-timeline"),
         ],
     ),
 ])
 
-# ★ 新增回调：动态显示按钮
 @callback(
     Output("btn-agent-v2-new", "style"),
     Output("agent-v2-ai-entry-wrap", "style"),
@@ -289,6 +333,17 @@ def init_task_center_buttons(_):
         {"display": "inline-block"} if has_create else {"display": "none"},
         {"display": "block"} if has_create else {"display": "none"}
     )
+
+@callback(
+    Output("agent-v2-grid", "rowData", allow_duplicate=True),
+    Input("btn-agent-v2-filter", "n_clicks"),
+    State("filter-domain", "value"),
+    State("filter-risk", "value"),
+    State("filter-status", "value"),
+    prevent_initial_call=True
+)
+def apply_filters(_, domain, risk, status):
+    return _query_task_list(domain_filter=domain, risk_filter=risk, status_filter=status)
 
 @callback(
     Output("agent-v2-create-drawer", "is_open"),
@@ -333,7 +388,7 @@ def fill_pathogen_id(pathogen_id):
 def switch_task_template(template_id):
     hidden = {"display": "none"}
     shown = {"display": "block"}
-    if template_id == "SCI-S2-EVIDENCE-PACKAGE-DRAFT" or template_id == "SCI-S3-EVIDENCE-SUMMARY":
+    if template_id == "SCI-S2-EVIDENCE-PACKAGE-DRAFT" or template_id == "SCI-S3-EVIDENCE-SUMMARY" or template_id == "SCI-S3-EXPERIMENT-COMPARISON":
         return hidden, shown, hidden, hidden
     if template_id == "INT-I1-PERIODIC-BRIEF-DRAFT":
         return hidden, hidden, shown, shown
@@ -346,7 +401,7 @@ def switch_task_template(template_id):
     return shown, hidden, hidden, hidden
 
 
-def _query_task_list():
+def _query_task_list(domain_filter=None, risk_filter=None, status_filter=None):
     identity = _current_identity()
     if not identity["id"]:
         return []
@@ -354,10 +409,29 @@ def _query_task_list():
         rt = get_agent_runtime()
     except Exception as e:
         return []
+        
+    query = "MATCH (t:AgentTask) "
+    conditions = []
+    params = {}
+    
+    if domain_filter:
+        conditions.append("t.domain = $domain")
+        params["domain"] = domain_filter
+    if risk_filter:
+        conditions.append("t.risk_level = $risk")
+        params["risk"] = risk_filter
+    if status_filter:
+        conditions.append("t.status = $status")
+        params["status"] = status_filter
+        
+    if conditions:
+        query += "WHERE " + " AND ".join(conditions) + " "
+        
+    query += "RETURN t.task_id AS task_id, t.title AS title, t.domain AS domain, t.risk_level AS risk_level, t.status AS status, t.submitted_by AS submitted_by, toString(t.created_at) AS created_at ORDER BY t.created_at DESC LIMIT 100"
+
     with rt.driver.session() as s:
-        rows = list(s.run(
-            "MATCH (t:AgentTask) RETURN t.task_id AS task_id, t.title AS title, t.domain AS domain, t.risk_level AS risk_level, t.status AS status, t.submitted_by AS submitted_by, toString(t.created_at) AS created_at ORDER BY t.created_at DESC LIMIT 100"
-        ))
+        rows = list(s.run(query, **params))
+        
     result_rows = []
     can_cancel = _has_perm("AgentTask:cancel")
     for r in rows:
@@ -442,6 +516,10 @@ def create_agent_task(_, template_id, batch_id, s2_phage, s2_host, pathogen_id, 
                     return no_update, dbc.Alert("对象不存在，请检查输入", color="danger"), no_update
                 real_phage_id, real_host_id = p_rec["id"], h_rec["id"]
             task, _ = rt.s3_service.create_task(phage_id=real_phage_id, host_strain_id=real_host_id, submitted_by=identity["id"], user_role=identity["role"])
+        elif template_id == "SCI-S3-EXPERIMENT-COMPARISON": # 🌟 新增：S3 对比任务
+            if not s2_phage:
+                return no_update, dbc.Alert("噬菌体 ID 必填", color="danger"), no_update
+            task, _ = rt.s3_compare_service.create_task(phage_id=s2_phage.strip(), submitted_by=identity["id"], user_role=identity["role"])
         elif template_id == "INT-I1-PERIODIC-BRIEF-DRAFT":
             if not pathogen_id or not date_from or not date_to:
                 return no_update, dbc.Alert("必填项缺失", color="danger"), no_update
@@ -500,6 +578,7 @@ def confirm_delete_task(confirm_n, cancel_n, task_id):
             s.run("MATCH (i:AgentIntervention {task_id: $tid}) DETACH DELETE i", tid=task_id)
             s.run("MATCH (c:ContextSnapshot {task_id: $tid}) DETACH DELETE c", tid=task_id)
             s.run("MATCH (tc:AgentToolCall {task_id: $tid}) DETACH DELETE tc", tid=task_id)
+            s.run("MATCH (t:AgentTask {task_id: $tid})-[:HAS_ELIGIBILITY_ASSESSMENT]->(a:ModelEligibilityAssessment) DETACH DELETE a", tid=task_id)
             for pid in plan_ids:
                 s.run("MATCH (s:AgentStep {plan_id: $pid}) DETACH DELETE s", pid=pid)
         return False, 1, dbc.Alert("任务已删除", color="success", duration=3000)
@@ -531,6 +610,22 @@ def _render_artifact(a):
                     }
                 )
             ], open=True))
+            
+    if a.artifact_type.value == "comparison_table":
+        if a.content.get("comparability_status") == "NOT_COMPARABLE":
+            content_body.append(dbc.Alert(f"阻断原因：{', '.join(a.content.get('blocking_errors', []))}", color="danger"))
+        elif a.content.get("comparability_status") == "COMPARABLE":
+            content_body.append(dbc.Alert("数据具备可比性", color="success"))
+            
+        table_rows = a.content.get("comparison_table", [])
+        if table_rows:
+            table = dbc.Table([
+                html.Thead(html.Tr([html.Th(k) for k in table_rows[0].keys()])),
+                html.Tbody([
+                    html.Tr([html.Td(v) for v in row.values()]) for row in table_rows
+                ])
+            ], bordered=True, hover=True, responsive=True, size="sm", className="mt-2")
+            content_body.append(table)
     
     content_body.append(html.Details([
         html.Summary("🔍 查看完整结构化数据 (JSON)", style={"cursor": "pointer", "fontSize": "12px", "color": "var(--c-text-muted)", "marginTop": "12px"}),
@@ -558,6 +653,7 @@ def _render_artifact(a):
     Output("agent-v2-detail-summary", "children"),
     Output("agent-v2-plan-panel", "children"),
     Output("agent-v2-result-panel", "children"),
+    Output("agent-v2-eligibility-panel", "children"),
     Output("agent-v2-timeline", "children"),
     Output("btn-agent-v2-plan-approve", "style"),
     Output("btn-agent-v2-execute", "style"),
@@ -586,14 +682,14 @@ def _render_artifact(a):
 def load_task_detail(task_id, _):
     hidden = {"display": "none"}
     shown = {"display": "inline-block"}
-    empty = ("", "", "", "", *([hidden] * 14), "", "", hidden, [], "暂无关系变更申请。", hidden, hidden, hidden)
+    empty = ("", "", "", "", "", *([hidden] * 14), "", "", hidden, [], "暂无关系变更申请。", hidden, hidden, hidden)
     if not task_id:
         return empty
     try:
         rt = get_agent_runtime()
         task = rt.task_repository.get(task_id)
         if task is None:
-            return (dbc.Alert("任务不存在", color="danger"), "", "", "", *([hidden] * 14), "", "", hidden, [], "暂无", hidden, hidden, hidden)
+            return (dbc.Alert("任务不存在", color="danger"), "", "", "", "", *([hidden] * 14), "", "", hidden, [], "暂无", hidden, hidden, hidden)
         plan = rt.plan_repository.get(task.current_plan_id) if task.current_plan_id else None
         artifacts = rt.artifact_repository.list_for_task(task_id)
         status_cn = STATUS_MAP.get(task.status.value, task.status.value)
@@ -607,7 +703,7 @@ def load_task_detail(task_id, _):
             html.Div([html.B("风险："), html.Span(risk_cn)]),
             html.Div([html.B("发起人："), html.Span(task.submitted_by)]),
             html.Div([html.B("Correlation："), html.Code(task.correlation_id)]),
-        ], style={"lineHeight": "2"})
+        ], style={"lineHeight": "2", "fontSize": "13px"})
         
         if plan:
             plan_panel = html.Div([
@@ -615,7 +711,7 @@ def load_task_detail(task_id, _):
                 html.Div([html.B("版本："), html.Span(str(plan.version))]),
                 html.Div([html.B("状态："), html.Span(plan.status.value)]),
                 html.Div([html.B("目标："), html.Span(plan.goal_summary)]),
-                html.Ol([html.Li(f"{s.name} · {STEP_STATUS_MAP.get(s.status.value, s.status.value)} · {s.tool_id or '-'}") for s in plan.steps]),
+                html.Ol([html.Li(f"{s.name} · {STEP_STATUS_MAP.get(s.status.value, s.status.value)} · {s.tool_id or '-'}") for s in plan.steps], style={"paddingLeft": "16px"}),
             ])
         else:
             plan_panel = dbc.Alert("暂无计划", color="secondary")
@@ -634,7 +730,36 @@ def load_task_detail(task_id, _):
             result_panel = html.Div(groups)
         else:
             result_panel = dbc.Alert("尚无执行结果", color="secondary")
+
+        eligibility_ui = html.Div("暂无模型准入记录。", style={"color": "var(--c-text-muted)", "fontSize": "12px"})
+        with rt.driver.session() as s:
+            ass_res = s.run("""
+                MATCH (t:AgentTask {task_id: $tid})-[:HAS_ELIGIBILITY_ASSESSMENT]->(a:ModelEligibilityAssessment)
+                OPTIONAL MATCH (a)-[:HAS_INPUT_SNAPSHOT]->(snap:ModelInputSnapshot)
+                RETURN a.assessment_id AS id, a.model_id AS model_id, 
+                       a.eligibility_status AS status, a.blocking_reasons_json AS reasons,
+                       snap.input_hash AS input_hash, a.assessed_at AS time
+                ORDER BY a.assessed_at DESC
+            """, tid=task_id).data()
             
+            if ass_res:
+                acc_items = []
+                for r in ass_res:
+                    st_color = "success" if r["status"] == "ELIGIBLE" else "danger"
+                    acc_items.append(dbc.AccordionItem(
+                        title=html.Div([
+                            dbc.Badge(r["status"], color=st_color, className="me-2"),
+                            html.Span(r["model_id"], style={"fontWeight": "bold"}),
+                            html.Span(f" · {_fmt_time(r['time'])}", style={"fontSize": "11px", "color": "gray", "float": "right"})
+                        ]),
+                        children=[
+                            html.Div([html.B("评估 ID："), html.Code(r["id"])], style={"fontSize": "12px"}),
+                            html.Div([html.B("输入 Hash："), html.Code(r["input_hash"] or "N/A", style={"fontSize": "11px", "wordBreak": "break-all"})], className="mt-1"),
+                            html.Div([html.B("阻断/警告原因："), html.Pre(r["reasons"] or "[]", style={"fontSize": "11px", "maxHeight": "80px", "overflow": "auto", "background": "#f8f9fa", "padding": "4px"})], className="mt-1"),
+                        ]
+                    ))
+                eligibility_ui = dbc.Accordion(acc_items, start_collapsed=True, flush=True)
+
         try:
             events = rt.timeline_service.get_task_timeline(task_id, limit=200)
         except Exception:
@@ -642,12 +767,12 @@ def load_task_detail(task_id, _):
             
         timeline = html.Div([
             html.Div([
-                html.Div([html.Code(e.get("event_type") or "?"), html.Span(f" · {e.get('actor_id') or '-'}", style={"color": "var(--c-text-muted)", "fontSize": "12px"})]),
-                html.Div(e.get("reason") or "", style={"fontSize": "12px"}),
-                html.Div(_fmt_time(e.get("timestamp")), style={"fontSize": "11px", "color": "var(--c-text-muted)"}),
-            ], style={"borderLeft": "3px solid var(--c-primary)", "paddingLeft": "12px", "marginBottom": "10px"})
+                html.Div([html.Code(e.get("event_type") or "?", style={"fontSize": "11px"}), html.Span(f" · {e.get('actor_id') or '-'}", style={"color": "var(--c-text-muted)", "fontSize": "11px"})]),
+                html.Div(e.get("reason") or "", style={"fontSize": "11px"}),
+                html.Div(_fmt_time(e.get("timestamp")), style={"fontSize": "10px", "color": "var(--c-text-muted)"}),
+            ], style={"borderLeft": "3px solid var(--c-primary)", "paddingLeft": "8px", "marginBottom": "8px"})
             for e in events
-        ]) if events else html.Div("暂无审计事件", style={"color": "var(--c-text-muted)"})
+        ]) if events else html.Div("暂无审计事件", style={"color": "var(--c-text-muted)", "fontSize": "12px"})
         
         can_approve = _has_perm("AgentTask:approve")
         can_cancel = _has_perm("AgentTask:cancel")
@@ -701,15 +826,15 @@ def load_task_detail(task_id, _):
                 ORDER BY r.created_at DESC LIMIT 10
             """).data()
         
-        rel_list_ui = html.Div("暂无关系变更申请。", style={"color": "var(--c-text-muted)"})
+        rel_list_ui = html.Div("暂无关系变更申请。", style={"color": "var(--c-text-muted)", "fontSize": "12px"})
         if rows:
             list_items = []
             for r in rows:
                 status_color = "warning" if r["status"] == "PENDING_REVIEW" else ("secondary" if r["status"] == "WITHDRAWN" else "success")
                 fa_info = f" | 第一审批人：{r['fa']}" if r['fa'] else ""
                 list_items.append(dbc.ListGroupItem([
-                    html.Div([html.B(f"{r['source']} -> {r['target']}"), dbc.Badge(r["status"], color=status_color, className="ms-2")]),
-                    html.Div(f"申请ID: {r['id']} | 发起人: {r['req_by']}{fa_info}", style={"fontSize": "12px", "color": "gray"})
+                    html.Div([html.B(f"{r['source']} -> {r['target']}", style={"fontSize": "12px"}), dbc.Badge(r["status"], color=status_color, className="ms-2", style={"fontSize": "10px"})]),
+                    html.Div(f"ID: {r['id']} | 发起人: {r['req_by']}{fa_info}", style={"fontSize": "11px", "color": "gray"})
                 ]))
             rel_list_ui = dbc.ListGroup(list_items)
             
@@ -723,7 +848,7 @@ def load_task_detail(task_id, _):
                 rel_withdraw_style = shown
 
         return (
-            summary, plan_panel, result_panel, timeline,
+            summary, plan_panel, result_panel, eligibility_ui, timeline,
             plan_approve, execute,
             shown if is_result_review else hidden,
             shown if is_result_review else hidden,
@@ -748,7 +873,7 @@ def load_task_detail(task_id, _):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return (dbc.Alert(f"渲染详情失败：{e}", color="danger"), "", "", "", *([hidden] * 14), "", "", hidden, [], "加载失败", hidden, hidden, hidden)
+        return (dbc.Alert(f"渲染详情失败：{e}", color="danger"), "", "", "", "", *([hidden] * 14), "", "", hidden, [], "加载失败", hidden, hidden, hidden)
 
 
 @callback(
@@ -821,6 +946,7 @@ def _build_payload(task, rt=None, forced_model_id=None):
     if t == "SCI-S1-BATCH-COMPLETENESS": return {"experiment_batch_id": task.scope.get("experiment_batch_id", "")}
     if t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT": return {"phage_id": task.scope.get("phage_id", ""), "host_strain_id": task.scope.get("host_strain_id", "")}
     if t == "SCI-S3-EVIDENCE-SUMMARY": return {"phage_id": task.scope.get("phage_id", ""), "host_strain_id": task.scope.get("host_strain_id", "")}
+    if t == "SCI-S3-EXPERIMENT-COMPARISON": return {"phage_id": task.scope.get("phage_id", "")}
     if t == "INT-I1-PERIODIC-BRIEF-DRAFT": return {"pathogen_id": task.scope.get("pathogen_id", ""), "date_from": task.scope.get("date_from", ""), "date_to": task.scope.get("date_to", "")}
     if t == "INT-I3-CONFLICT-ANALYSIS": return {"pathogen_id": task.scope.get("pathogen_id", "")}
     
@@ -861,6 +987,7 @@ def _tool_version_for(task, rt):
     if t == "SCI-S1-BATCH-COMPLETENESS": return rt.batch_tool.version
     if t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT": return rt.s2_draft_tool.version
     if t == "SCI-S3-EVIDENCE-SUMMARY": return "1.0.0"
+    if t == "SCI-S3-EXPERIMENT-COMPARISON": return "1.0.0"
     if t == "INT-I1-PERIODIC-BRIEF-DRAFT": return rt.i1_brief_tool.version
     if t == "INT-I2-UNLINKED-PROGRAM": return rt.i2_check_tool.version
     if t == "INT-I3-CONFLICT-ANALYSIS": return rt.i3_conflict_tool.version
@@ -873,6 +1000,7 @@ def _template_generated_by(task_type):
         "SCI-S1-BATCH-COMPLETENESS": "SCI-S1-TEMPLATE",
         "SCI-S2-EVIDENCE-PACKAGE-DRAFT": "SCI-S2-TEMPLATE",
         "SCI-S3-EVIDENCE-SUMMARY": "SCI-S3-TEMPLATE",
+        "SCI-S3-EXPERIMENT-COMPARISON": "SCI-S3-COMPARE-TEMPLATE",
         "INT-I1-PERIODIC-BRIEF-DRAFT": "INT-I1-TEMPLATE",
         "INT-I2-UNLINKED-PROGRAM": "INT-I2-TEMPLATE",
         "INT-I3-CONFLICT-ANALYSIS": "INT-I3-TEMPLATE",
@@ -932,6 +1060,7 @@ def execute_task(_, task_id):
             if t == "SCI-S1-BATCH-COMPLETENESS": task = rt.s1_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
             elif t == "SCI-S2-EVIDENCE-PACKAGE-DRAFT": task = rt.s2_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
             elif t == "SCI-S3-EVIDENCE-SUMMARY": task = rt.s3_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
+            elif t == "SCI-S3-EXPERIMENT-COMPARISON": task = rt.s3_compare_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
             elif t == "INT-I1-PERIODIC-BRIEF-DRAFT": task = rt.i1_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
             elif t == "INT-I2-UNLINKED-PROGRAM": task = rt.i2_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])
             elif t == "INT-I3-CONFLICT-ANALYSIS": task = rt.i3_service.activate_approved_task(task_id=task_id, actor_id=identity["id"], user_role=identity["role"])

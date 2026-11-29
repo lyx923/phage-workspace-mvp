@@ -29,6 +29,9 @@ from .models import (
     ToolCallStatus,
     TaskStatus,
     TrustLevel,
+    ModelEligibilityStatus,
+    ModelEligibilityAssessment,
+    ModelInputSnapshot,
 )
 
 
@@ -256,6 +259,7 @@ def intervention_from_props(props: dict) -> AgentIntervention:
         version=int(props.get("version", 1)),
     )
 
+
 def tool_call_from_props(props: dict) -> AgentToolCall:
     return AgentToolCall(
         tool_call_id=props["tool_call_id"],
@@ -276,4 +280,30 @@ def tool_call_from_props(props: dict) -> AgentToolCall:
         latency_ms=props.get("latency_ms"),
         context_snapshot_id=props.get("context_snapshot_id"),
         record_version=int(props.get("record_version", 1)),
+    )
+
+
+def model_eligibility_from_props(props: dict) -> ModelEligibilityAssessment:
+    return ModelEligibilityAssessment(
+        assessment_id=props["assessment_id"],
+        model_id=props["model_id"],
+        model_version=props["model_version"],
+        eligibility_status=ModelEligibilityStatus(props["eligibility_status"]),
+        blocking_reasons=loads(props.get("blocking_reasons_json"), []),
+        warnings=loads(props.get("warnings_json"), []),
+        assessed_at=str(props.get("assessed_at", "")),
+        assessed_by=props.get("assessed_by"),
+        context_snapshot_id=props.get("context_snapshot_id"),
+    )
+
+
+def model_input_snapshot_from_props(props: dict) -> ModelInputSnapshot:
+    return ModelInputSnapshot(
+        snapshot_id=props["snapshot_id"],
+        assessment_id=props["assessment_id"],
+        model_version=props["model_version"],
+        schema_version=props["schema_version"],
+        input_hash=props["input_hash"],
+        created_at=str(props.get("created_at", "")),
+        created_by=props.get("created_by"),
     )
