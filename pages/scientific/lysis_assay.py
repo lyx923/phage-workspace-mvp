@@ -7,17 +7,23 @@ from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
 import plotly.graph_objects as go
+from flask import session
 
 from data_access.queries import list_phages, list_host_strains, _run
 from data_access.audit import audit
 from config import get_driver
 from src.shared.evidence_source import get_or_create_pathogen
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/scientific/lysis-assay", name="裂解实验")
 
-# ============================================================
-# 字典
-# ============================================================
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 RESULT_OPTIONS = [
     {"label": "阳性（Lytic）",     "value": "Lytic"},
     {"label": "阴性（Non-lytic）", "value": "Non-lytic"},
@@ -53,7 +59,6 @@ QC_OPTIONS = [
 ]
 QC_MAP = {"pending": "📝 待审核", "passed": "✅ 已通过", "failed": "❌ 未通过"}
 
-# ★ 表格列定义
 COLUMNS = [
     {"field": "id", "headerName": "实验 ID", "width": 150, "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
     {"field": "phage_name", "headerName": "噬菌体", "flex": 1, "minWidth": 120},
@@ -88,7 +93,6 @@ def _get_host_options():
             return [{"label": f"{r['label']} ({r['id']})", "value": r['id']} for r in s.run("MATCH (h:HostStrain) RETURN h.host_strain_id AS id, h.strain_label AS label ORDER BY h.strain_label LIMIT 100")]
     except: return []
 
-# 解析 JSON 渲染 OD 曲线
 def _render_od_curve(od_json):
     if not od_json:
         return html.Div("暂无 OD 时序数据", style={"color": "var(--c-text-muted)", "fontSize": "13px", "textAlign": "center", "padding": "20px"})
@@ -123,7 +127,7 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-la-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "新增实验"], id="btn-la-new", className="btn-primary-custom"),
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "新增实验"], id="btn-la-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -138,7 +142,6 @@ layout = html.Div([
         ),
     ]),
 
-    # 录入 / 编辑 / 详情 抽屉
     dcc.Store(id="store-la-edit-id"),
     dbc.Offcanvas(
         id="la-offcanvas", title="裂解实验详情", placement="end", is_open=False, style={"width": "600px"},
@@ -158,21 +161,19 @@ layout = html.Div([
             dbc.Row([dbc.Label("QC 状态", width=3), dbc.Col(dbc.Select(id="la-form-qc", options=QC_OPTIONS, value="pending"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("OD 时序 JSON", width=3), dbc.Col(dbc.Textarea(id="la-form-od", rows=3, placeholder='格式: [{"t_h": 0, "od": 0.8}, {"t_h": 2, "od": 0.4}]'), width=9)], className="mb-4"),
             
-            # 时序图展示区
             html.Hr(),
             html.H6([html.I(className="bi bi-graph-up me-2"), "溶菌曲线 (OD600)"], style={"fontWeight": "600"}),
             html.Div(id="la-od-chart", className="mt-3 mb-4"),
 
             html.Div([
                 html.Button("关闭", id="btn-la-cancel", className="btn-outline-custom me-2"),
-                html.Button([html.I(className="bi bi-check2 me-1"), "保存修改"], id="btn-la-save", className="btn-primary-custom"),
-                html.Button([html.I(className="bi bi-shield-check me-1"), "QC 审核"], id="btn-la-qc", className="btn-outline-custom ms-2", style={"color": "var(--c-secondary)"}),
+                html.Button([html.I(className="bi bi-check2 me-1"), "保存修改"], id="btn-la-save", className="btn-primary-custom", style={"display": "none"}),
+                html.Button([html.I(className="bi bi-shield-check me-1"), "QC 审核"], id="btn-la-qc", className="btn-outline-custom ms-2", style={"color": "var(--c-secondary)", "display": "none"}),
                 html.Button([html.I(className="bi bi-trash me-1"), "删除"], id="btn-la-delete", className="btn-danger-custom ms-2", style={"display": "none"}),
             ], style={"display": "flex", "justifyContent": "flex-end"}),
             html.Div(id="la-form-feedback", className="mt-3"),
         ])]),
         
-    # 删除确认
     dcc.Store(id="store-la-delete-id"),
     dbc.Modal(
         id="modal-la-delete", is_open=False, centered=True,
@@ -187,9 +188,14 @@ layout = html.Div([
     )
 ])
 
-# ============================================================
-# 加载列表
-# ============================================================
+@callback(
+    Output("btn-la-new", "style"),
+    Input("url", "pathname")
+)
+def init_la_buttons(_):
+    has_write = _has_perm("LysisAssay:write")
+    return {"display": "inline-block"} if has_write else {"display": "none"}
+
 @callback(
     Output("la-grid", "rowData"),
     Output("la-count-label", "children"),
@@ -217,23 +223,19 @@ def cb_load(_, search, __, ___, ____):
             """
             rows = [dict(r) for r in s.run(q, kw=search or "")]
             
+            can_write = _has_perm("LysisAssay:write")
             for r in rows:
                 qc = str(r.get("qc_status") or "pending").strip().lower()
                 r["qc_status_cn"] = QC_MAP.get(qc, qc)
-                
                 atype = str(r.get("assay_type") or "lysis_assay").strip().lower()
                 r["assay_type_cn"] = ASSAY_TYPE_MAP.get(atype, atype)
-                
                 r["host_mucoid_cn"] = "是" if r.get("host_mucoid") else "否"
-                r["actions"] = "🔍 查看 / 编辑"
+                r["actions"] = "⚙️ 编辑" if can_write else "🔍 查看"
                 
             return rows, f"共 {len(rows)} 条"
     except Exception as e:
         return [], "加载失败"
 
-# ============================================================
-# 抽屉交互
-# ============================================================
 @callback(
     Output("la-offcanvas", "is_open"),
     Output("la-offcanvas", "title"),
@@ -242,6 +244,20 @@ def cb_load(_, search, __, ___, ____):
     Output("la-form-host", "options"),
     Output("store-la-edit-id", "data"),
     Output("btn-la-delete", "style"),
+    Output("btn-la-save", "style"),
+    Output("btn-la-qc", "style"),
+    Output("la-form-phage", "disabled"),
+    Output("la-form-host", "disabled"),
+    Output("la-form-pathogen", "disabled"),
+    Output("la-form-type", "disabled"),
+    Output("la-form-result", "disabled"),
+    Output("la-form-control-phage", "disabled"),
+    Output("la-form-replication", "disabled"),
+    Output("la-form-eop", "disabled"),
+    Output("la-form-mucoid", "disabled"),
+    Output("la-form-evidence", "disabled"),
+    Output("la-form-qc", "disabled"),
+    Output("la-form-od", "disabled"),
     Input("btn-la-new", "n_clicks"),
     Input("btn-la-cancel", "n_clicks"),
     Input("la-grid", "cellClicked"),
@@ -251,20 +267,41 @@ def cb_load(_, search, __, ___, ____):
 def toggle_la_offcanvas(new_n, cancel_n, cell, data):
     trigger = ctx.triggered_id
     if trigger == "btn-la-cancel":
-        return False, no_update, no_update, no_update, no_update, no_update, no_update
+        # ★ 修复：总共有 21 个 Output，所以返回 1 + 20 个 no_update
+        return [False] + [no_update] * 20
 
     phages = _get_phage_options()
     hosts = _get_host_options()
 
     if trigger == "btn-la-new":
-        return True, "新增裂解实验", phages, phages, hosts, None, {"display": "none"}
+        # ★ 修复：返回 21 个 no_update
+        if not _has_perm("LysisAssay:write"): return [no_update] * 21
+        return (
+            True, "新增裂解实验", phages, phages, hosts, None, 
+            {"display": "none"}, {"display": "inline-block"}, {"display": "none"}, 
+            False, False, False, False, False, False, False, False, False, False, False, False
+        )
 
     if trigger == "la-grid" and cell and cell.get("colId") == "actions":
         rowIndex = cell.get("rowIndex")
         if rowIndex is not None and data and rowIndex < len(data):
-            return True, "编辑裂解实验", phages, phages, hosts, data[rowIndex]["id"], {"display": "inline-block"}
+            can_write = _has_perm("LysisAssay:write")
+            can_review = _has_perm("LysisAssay:review")
+            
+            delete_style = {"display": "inline-block"} if can_write else {"display": "none"}
+            save_style = {"display": "inline-block"} if can_write else {"display": "none"}
+            qc_style = {"display": "inline-block", "color": "var(--c-secondary)"} if can_review else {"display": "none"}
+            
+            title = "编辑裂解实验" if can_write else "裂解实验详情"
+            disabled = not can_write
+            
+            return (
+                True, title, phages, phages, hosts, data[rowIndex]["id"], 
+                delete_style, save_style, qc_style,
+                disabled, disabled, disabled, disabled, disabled, disabled, disabled, disabled, disabled, disabled, disabled, disabled
+            )
 
-    return False, no_update, no_update, no_update, no_update, no_update, no_update
+    return [no_update] * 21
 
 @callback(
     Output("la-form-phage", "value"),
@@ -287,7 +324,6 @@ def toggle_la_offcanvas(new_n, cancel_n, cell, data):
 )
 def fill_la_form(edit_id, data, cell):
     if not edit_id:
-        # 新建：默认值
         return None, None, None, "spot", "Lytic", None, 3, None, "false", "L2", "pending", "", _render_od_curve(None)
 
     if cell and data:
@@ -312,9 +348,8 @@ def fill_la_form(edit_id, data, cell):
                 od_str,
                 _render_od_curve(od_str)
             )
-    return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+    return [no_update] * 13
 
-# 实时渲染输入框的 JSON
 @callback(
     Output("la-od-chart", "children", allow_duplicate=True),
     Input("la-form-od", "value"),
@@ -323,9 +358,6 @@ def fill_la_form(edit_id, data, cell):
 def update_chart_live(json_str):
     return _render_od_curve(json_str)
 
-# ============================================================
-# 保存 / 删除
-# ============================================================
 @callback(
     Output("la-form-feedback", "children"),
     Output("la-offcanvas", "is_open", allow_duplicate=True),
@@ -347,6 +379,8 @@ def update_chart_live(json_str):
     prevent_initial_call=True,
 )
 def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, control_phage, replication, eop, mucoid, evidence, qc, od_str):
+    if not _has_perm("LysisAssay:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not phage_id or not host_id or not pathogen_species:
         return dbc.Alert("噬菌体、宿主、病原为必填项", color="danger"), no_update, no_update
     if od_str:
@@ -354,13 +388,11 @@ def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, cont
         except: return dbc.Alert("OD 时序数据不是合法的 JSON 格式", color="danger"), no_update, no_update
 
     try:
-        # 获取或创建病原体
         pathogen_id = get_or_create_pathogen(get_driver(), species=pathogen_species, actor_id="dash_frontend")
         is_mucoid = (mucoid == "true")
 
         with get_driver().session() as s:
             if edit_id:
-                # 更新
                 s.run("""
                     MATCH (a:LysisAssay {assay_id: $aid})
                     MATCH (ph:Phage {phage_id: $pid})
@@ -385,7 +417,6 @@ def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, cont
                 aid = edit_id
                 msg = f"已更新实验 {aid}"
             else:
-                # ★ v0.8 修复：先 MATCH 依赖节点，确保存在后再 CREATE
                 aid = f"ASSAY-{uuid.uuid4().hex[:8].upper()}"
                 s.run("""
                     MATCH (ph:Phage {phage_id: $pid})
@@ -413,7 +444,6 @@ def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, cont
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-# 快捷 QC 审核
 @callback(
     Output("la-form-feedback", "children", allow_duplicate=True),
     Output("btn-la-refresh", "n_clicks", allow_duplicate=True),
@@ -422,6 +452,8 @@ def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, cont
     prevent_initial_call=True,
 )
 def do_qc(n, edit_id):
+    if not _has_perm("LysisAssay:review"):
+        return dbc.Alert("无 QC 审核权限", color="danger"), no_update
     if not n or not edit_id:
         return no_update, no_update
     try:
@@ -431,7 +463,6 @@ def do_qc(n, edit_id):
     except Exception as e:
         return dbc.Alert(f"审核失败: {e}", color="danger"), no_update
 
-# 删除逻辑
 @callback(
     Output("modal-la-delete", "is_open"),
     Output("store-la-delete-id", "data"),
@@ -440,6 +471,7 @@ def do_qc(n, edit_id):
     prevent_initial_call=True,
 )
 def trigger_la_delete(n, edit_id):
+    if not _has_perm("LysisAssay:write"): return no_update, no_update
     if not n or not edit_id: return no_update, no_update
     return True, edit_id
 
@@ -454,6 +486,7 @@ def trigger_la_delete(n, edit_id):
     prevent_initial_call=True,
 )
 def confirm_la_delete(confirm_n, cancel_n, delete_id):
+    if not _has_perm("LysisAssay:write"): return False, no_update, no_update, dbc.Alert("无操作权限", color="danger")
     if ctx.triggered_id == "btn-la-del-cancel" or not delete_id:
         return False, no_update, no_update, no_update
     try:

@@ -3,6 +3,7 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.queries import (
     list_clinical_cases, list_phages, list_host_strains, _run,
@@ -10,8 +11,16 @@ from data_access.queries import (
 from data_access.audit import audit
 from config import get_driver
 from src.shared.evidence_source import get_or_create_pathogen
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/scientific/clinical-cases", name="临床病例")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 OUTCOME_OPTIONS = [
     {"label": "治愈",  "value": "cured"},
@@ -19,9 +28,6 @@ OUTCOME_OPTIONS = [
     {"label": "未愈",  "value": "unchanged"},
 ]
 
-# ============================================================
-# ★ 扩充后的临床结局中英文映射
-# ============================================================
 OUTCOME_MAP = {
     "cured": "🟢 治愈",
     "improved": "🟡 好转",
@@ -41,9 +47,7 @@ COLUMNS = [
     {"field": "pathogen_species", "headerName": "病原物种", "flex": 1},
     {"field": "host_strain", "headerName": "宿主菌株", "width": 160},
     {"field": "phage_treatment", "headerName": "噬菌体治疗", "flex": 1},
-    # ★ 改为中文字段
     {"field": "outcome_cn", "headerName": "临床结局", "width": 180},
-    # ★ 新增操作列
     {"field": "actions", "headerName": "操作", "width": 120,
      "sortable": False, "filter": False,
      "cellStyle": {"color": "var(--c-primary)", "cursor": "pointer", "fontWeight": "bold", "textAlign": "center"}},
@@ -62,7 +66,6 @@ def _list_pathogen_options():
 layout = html.Div([
     html.Div(id="cc-error-banner"),
 
-    # 合规声明
     html.Div(
         [html.I(className="bi bi-shield-lock-fill me-2"),
          "所有病例数据已通过去标识化处理，不含 PHI/PII，仅限沙箱环境使用。"],
@@ -81,8 +84,9 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-cc-refresh", className="btn-outline-custom"),
+            # 默认隐藏
             html.Button([html.I(className="bi bi-plus-lg me-1"), "新增病例"],
-                        id="btn-cc-new", className="btn-primary-custom"),
+                        id="btn-cc-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -107,7 +111,6 @@ layout = html.Div([
         ),
     ]),
 
-    # 录入表单
     dbc.Offcanvas(
         id="cc-offcanvas", title="新增临床病例",
         placement="end", is_open=False, style={"width": "580px"},
@@ -162,7 +165,6 @@ layout = html.Div([
             html.Div(id="cc-form-feedback", className="mt-3"),
         ])]),
 
-    # ★ 新增：修改结局弹窗
     dcc.Store(id="store-active-case"),
     dbc.Modal(
         id="modal-cc-outcome", is_open=False, centered=True,
@@ -191,10 +193,14 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-cc-new", "style"),
+    Input("url", "pathname")
+)
+def init_cc_btn(_):
+    return {"display": "inline-block"} if _has_perm("ClinicalCase:write") else {"display": "none"}
 
-# ============================================================
-# 列表加载与新建逻辑
-# ============================================================
 @callback(
     Output("cc-grid", "rowData"),
     Output("cc-count-label", "children"),
@@ -207,17 +213,16 @@ layout = html.Div([
 def cb_load(_, search, outcome, __):
     try:
         rows = list_clinical_cases(keyword=search or "", outcome=outcome or "")
+        can_write = _has_perm("ClinicalCase:write")
         
-        # ★ 遍历中文化
         for r in rows:
             raw_out = str(r.get("clinical_outcome") or "unknown").strip().lower()
             r["outcome_cn"] = OUTCOME_MAP.get(raw_out, raw_out)
-            r["actions"] = "修改"
+            r["actions"] = "修改" if can_write else "—"
             
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}", color="danger", className="mb-3")
-
 
 @callback(
     Output("cc-offcanvas", "is_open"),
@@ -226,8 +231,8 @@ def cb_load(_, search, outcome, __):
     prevent_initial_call=True,
 )
 def cb_offcanvas(new_n, cancel_n):
+    if not _has_perm("ClinicalCase:write"): return no_update
     return ctx.triggered_id == "btn-cc-new"
-
 
 @callback(
     Output("cc-form-host", "options"),
@@ -250,7 +255,6 @@ def cb_load_options(_):
         phage_opts = []
     return host_opts, phage_opts
 
-
 @callback(
     Output("cc-form-feedback", "children"),
     Output("cc-offcanvas", "is_open", allow_duplicate=True),
@@ -269,6 +273,8 @@ def cb_load_options(_):
 )
 def cb_save(_, case_id, infection_type, infection_site, specimen,
              pathogen_species, host_id, phage_ids, outcome, micro):
+    if not _has_perm("ClinicalCase:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not case_id or not case_id.strip():
         return dbc.Alert("病例 ID 不能为空", color="danger"), no_update, no_update
     if not pathogen_species:
@@ -284,7 +290,6 @@ def cb_save(_, case_id, infection_type, infection_site, specimen,
         phage_ids = phage_ids or []
 
         with get_driver().session() as s:
-            # 查噬菌体名称（同时写入 phage_treatment 字段，双保险）
             treatment_str = ""
             if phage_ids:
                 rows = s.run("""
@@ -295,7 +300,6 @@ def cb_save(_, case_id, infection_type, infection_site, specimen,
                 if rows and rows["names"]:
                     treatment_str = ", ".join(rows["names"])
 
-            # 创建/更新病例节点
             s.run("""
                 MERGE (c:ClinicalCase {case_id: $cid})
                 ON CREATE SET c.created_at = datetime()
@@ -317,7 +321,6 @@ def cb_save(_, case_id, infection_type, infection_site, specimen,
                  outcome=outcome or "", micro=micro or "",
                  pathid=pathogen_id)
 
-            # TREATED_WITH 噬菌体
             if phage_ids:
                 s.run("""
                     MATCH (c:ClinicalCase {case_id: $cid})
@@ -326,7 +329,6 @@ def cb_save(_, case_id, infection_type, infection_site, specimen,
                     MERGE (c)-[:TREATED_WITH]->(ph)
                 """, cid=case_id, pids=phage_ids)
 
-            # HAS_ISOLATE 宿主菌株
             if host_id:
                 s.run("""
                     MATCH (c:ClinicalCase {case_id: $cid})
@@ -343,11 +345,6 @@ def cb_save(_, case_id, infection_type, infection_site, specimen,
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-
-# ============================================================
-# ★ 修改临床结局逻辑
-# ============================================================
-# 1. 点击操作列，打开弹窗
 @callback(
     Output("store-active-case", "data"),
     Output("modal-cc-outcome", "is_open"),
@@ -358,12 +355,13 @@ def cb_save(_, case_id, infection_type, infection_site, specimen,
     prevent_initial_call=True,
 )
 def cb_open_outcome_modal(cell, row_data):
+    if not _has_perm("ClinicalCase:write"): return [no_update] * 4
     if not cell or cell.get("colId") != "actions":
-        return no_update, no_update, no_update, no_update
+        return [no_update] * 4
 
     rowIndex = cell.get("rowIndex")
     if rowIndex is None or not row_data or len(row_data) <= rowIndex:
-        return no_update, no_update, no_update, no_update
+        return [no_update] * 4
 
     row = row_data[rowIndex]
     case_id = row["id"]
@@ -374,12 +372,9 @@ def cb_open_outcome_modal(cell, row_data):
         html.Div([html.Span("当前结局: ", style={"fontWeight": "600"}), html.Span(current_out)])
     ]
     
-    # 输入框预填当前的原始英文值
     raw_val = row.get("clinical_outcome", "")
     return case_id, True, info_ui, raw_val
 
-
-# 2. 快捷选项按钮，回填输入框
 @callback(
     Output("cc-outcome-input", "value", allow_duplicate=True),
     Input("btn-out-cured", "n_clicks"),
@@ -396,8 +391,6 @@ def cb_quick_outcome(c, i, u, r):
     if trigger == "btn-out-relapse": return "relapsed then cured"
     return no_update
 
-
-# 3. 保存修改
 @callback(
     Output("modal-cc-outcome", "is_open", allow_duplicate=True),
     Output("btn-cc-refresh", "n_clicks", allow_duplicate=True),
@@ -409,6 +402,7 @@ def cb_quick_outcome(c, i, u, r):
     prevent_initial_call=True,
 )
 def cb_save_outcome(save_n, cancel_n, case_id, new_outcome):
+    if not _has_perm("ClinicalCase:write"): return False, no_update, dbc.Alert("无操作权限", color="danger")
     trigger = ctx.triggered_id
     if trigger == "btn-cc-outcome-cancel" or not case_id:
         return False, no_update, no_update

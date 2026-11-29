@@ -6,8 +6,16 @@ from werkzeug.security import generate_password_hash
 from config import get_driver
 from src.shared.audit_service import write_audit_event
 from flask import session
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/user-manage", name="用户管理")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 layout = html.Div([
     html.Div(id="um-error-banner"),
@@ -18,7 +26,7 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-um-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "新增用户"], id="btn-um-new", className="btn-primary-custom"),
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "新增用户"], id="btn-um-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
 
@@ -65,6 +73,14 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-um-new", "style"),
+    Input("url", "pathname")
+)
+def init_um_btn(_):
+    return {"display": "inline-block"} if _has_perm("system:user:write") else {"display": "none"}
+
 def _get_roles():
     with get_driver().session() as s:
         return [{"label": r["name"], "value": r["role_key"]} for r in s.run("MATCH (r:Role) RETURN r.role_key AS role_key, r.name AS name ORDER BY r.role_key")]
@@ -106,6 +122,9 @@ def cb_render_table(all_users, current_page):
     end_idx = start_idx + page_size
     page_users = all_users[start_idx:end_idx]
 
+    can_write = _has_perm("system:user:write")
+    can_status = _has_perm("system:user:status")
+
     table_rows = []
     for r in page_users:
         is_active = r.get("status") == "active"
@@ -117,28 +136,32 @@ def cb_render_table(all_users, current_page):
                 "fontWeight": "600", "opacity": 0.6, "cursor": "not-allowed"
             })
         else:
-            status_ui = html.Button(
-                "正常" if is_active else "停用",
-                id={"type": "btn-toggle-status", "index": r["username"]},
-                n_clicks=0,
-                style={
-                    "backgroundColor": "#22C55E" if is_active else "#EF4444", 
-                    "color": "white", "border": "none", "borderRadius": "20px", 
-                    "padding": "2px 10px", "fontSize": "12px", "cursor": "pointer", "fontWeight": "600"
-                }
-            )
+            if can_status:
+                status_ui = html.Button(
+                    "正常" if is_active else "停用",
+                    id={"type": "btn-toggle-status", "index": r["username"]},
+                    n_clicks=0,
+                    style={
+                        "backgroundColor": "#22C55E" if is_active else "#EF4444", 
+                        "color": "white", "border": "none", "borderRadius": "20px", 
+                        "padding": "2px 10px", "fontSize": "12px", "cursor": "pointer", "fontWeight": "600"
+                    }
+                )
+            else:
+                status_ui = html.Span("正常" if is_active else "停用", style={"color": "#22C55E" if is_active else "#EF4444", "fontWeight": "600", "fontSize": "12px"})
         
         if r["username"] == "admin":
             actions = html.Td(html.Span("👑 超级管理员", style={"color": "#D97706", "fontWeight": "600"}), style={"textAlign": "center"})
         else:
-            actions = html.Td([
-                html.Button([html.I(className="bi bi-pencil-square me-1"), "编辑"], 
+            btns = []
+            if can_write:
+                btns.append(html.Button([html.I(className="bi bi-pencil-square me-1"), "编辑"], 
                             id={"type": "btn-edit-user", "index": r["username"]}, 
-                            className="btn btn-sm btn-link text-decoration-none fw-bold p-0 me-3", style={"color": "var(--c-primary)"}),
-                html.Button([html.I(className="bi bi-trash me-1"), "删除"], 
+                            className="btn btn-sm btn-link text-decoration-none fw-bold p-0 me-3", style={"color": "var(--c-primary)"}))
+                btns.append(html.Button([html.I(className="bi bi-trash me-1"), "删除"], 
                             id={"type": "btn-delete-user", "index": r["username"]}, 
-                            className="btn btn-sm btn-link text-decoration-none fw-bold p-0", style={"color": "var(--c-danger)"}),
-            ], style={"textAlign": "center", "whiteSpace": "nowrap"})
+                            className="btn btn-sm btn-link text-decoration-none fw-bold p-0", style={"color": "var(--c-danger)"}))
+            actions = html.Td(btns, style={"textAlign": "center", "whiteSpace": "nowrap"})
 
         table_rows.append(html.Tr([
             html.Td(r["username"], style={"fontFamily": "monospace", "fontWeight": "bold"}),
@@ -186,6 +209,7 @@ def cb_update_page(page):
     prevent_initial_call=True,
 )
 def cb_toggle_user_status(clicks, current_clicks):
+    if not _has_perm("system:user:status"): return no_update
     trigger = ctx.triggered_id
     if not trigger or not any(clicks): return no_update
 
@@ -229,6 +253,7 @@ def cb_toggle_user_status(clicks, current_clicks):
     prevent_initial_call=True,
 )
 def cb_handle_user_form(edit_clicks, new_n):
+    if not _has_perm("system:user:write"): return [no_update] * 10
     trigger = ctx.triggered_id
     if not trigger: return [no_update] * 10
 
@@ -259,6 +284,7 @@ def cb_handle_user_form(edit_clicks, new_n):
     prevent_initial_call=True,
 )
 def cb_handle_delete(delete_clicks):
+    if not _has_perm("system:user:write"): return no_update, no_update, no_update
     trigger = ctx.triggered_id
     if not trigger or not any(delete_clicks): return no_update, no_update, no_update
     
@@ -288,6 +314,7 @@ def cb_cancel(cancel_n, del_cancel_n):
     prevent_initial_call=True,
 )
 def cb_save_user(_, is_edit, username, name, role_key, pwd, current_clicks):
+    if not _has_perm("system:user:write"): return dbc.Alert("无操作权限", color="danger"), no_update
     if not username or not name or not role_key:
         return dbc.Alert("用户名、姓名、角色为必填项", color="danger"), no_update
     if not is_edit and not pwd:
@@ -322,10 +349,10 @@ def cb_save_user(_, is_edit, username, name, role_key, pwd, current_clicks):
     prevent_initial_call=True,
 )
 def cb_confirm_delete(confirm_n, username, current_clicks):
+    if not _has_perm("system:user:write"): return False, no_update, dbc.Alert("无操作权限", color="danger")
     if not username: return no_update, no_update, no_update
 
     try:
-        # ★ 核心修复：先写审计，再物理删除（如果审计失败则直接抛出异常阻断后续操作）
         write_audit_event(get_driver(), "DELETE", "User", username, session.get("user", {}).get("username", "admin"), reason=f"删除了用户 {username}")
         
         with get_driver().session() as s:

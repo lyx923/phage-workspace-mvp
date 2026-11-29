@@ -8,6 +8,7 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from scripts.monitor_runner import (
     _list_global_sources_raw, add_global_source, remove_global_source,
@@ -18,10 +19,17 @@ from data_access.mutations import add_event
 from config import get_driver, Config
 from src.ci.organization_service import create_organization
 from src.shared.evidence_source import create_source_artifact
-
 from auth import check_permission
 
 dash.register_page(__name__, path="/ci/events", name="情报事件")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    from auth import get_user_permissions
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 EVENT_TYPE_OPTIONS = [
     {"label": "管线更新", "value": "pipeline_update"},
@@ -91,13 +99,14 @@ def _fetch_events(keyword="", etype=""):
             records = list(s.run(query, kw=keyword, etype=etype))
 
         rows = []
+        can_review = _has_perm("IntelligenceEvent:review")
         for r in records:
             d = dict(r)
             st = str(d.get("review_status") or "pending").strip().lower()
             d["status_cn"] = STATUS_MAP.get(st, st)
             d["type_cn"] = EVENT_TYPE_MAP.get(d.get("event_type", ""), d.get("event_type", ""))
 
-            if st == "pending" and check_permission("IntelligenceEvent", "review"):
+            if st == "pending" and can_review:
                 d["actions"] = "👉 确认事实"
             else:
                 d["actions"] = "已处理" if st != "pending" else "无权限审核"
@@ -108,9 +117,6 @@ def _fetch_events(keyword="", etype=""):
         return []
 
 
-# ============================================================
-# 布局
-# ============================================================
 layout = html.Div([
     html.Div(id="ie-error-banner"),
     html.Div(className="page-header", children=[
@@ -119,9 +125,10 @@ layout = html.Div([
             html.Div("管理所有 IntelligenceEvent · 归因组织 · SourceArtifact 溯源", className="page-subtitle"),
         ]),
         html.Div(className="page-actions", children=[
-            html.Button([html.I(className="bi bi-gear me-1"), "监控中心"], id="btn-ie-monitor", className="btn-outline-custom", style={"display": "inline-block" if check_permission("IntelligenceEvent", "create") else "none"}),
-            html.Button([html.I(className="bi bi-globe me-1"), "URL 智能抓取"], id="btn-ie-fetch", className="btn-primary-custom", style={"display": "inline-block" if check_permission("IntelligenceEvent", "create") else "none"}),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "手动新增"], id="btn-ie-new", className="btn-outline-custom", style={"display": "inline-block" if check_permission("IntelligenceEvent", "create") else "none"}),
+            # 默认隐藏
+            html.Button([html.I(className="bi bi-gear me-1"), "监控中心"], id="btn-ie-monitor", className="btn-outline-custom", style={"display": "none"}),
+            html.Button([html.I(className="bi bi-globe me-1"), "URL 智能抓取"], id="btn-ie-fetch", className="btn-primary-custom", style={"display": "none"}),
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "手动新增"], id="btn-ie-new", className="btn-outline-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -220,10 +227,21 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-ie-monitor", "style"),
+    Output("btn-ie-fetch", "style"),
+    Output("btn-ie-new", "style"),
+    Input("url", "pathname")
+)
+def init_event_buttons(_):
+    has_create = _has_perm("IntelligenceEvent:create")
+    return (
+        {"display": "inline-block"} if has_create else {"display": "none"},
+        {"display": "inline-block"} if has_create else {"display": "none"},
+        {"display": "inline-block"} if has_create else {"display": "none"}
+    )
 
-# ============================================================
-# 列表 / 手动新增 / 审核
-# ============================================================
 @callback(
     Output("ie-grid", "rowData"),
     Output("ie-count-label", "children"),
@@ -249,6 +267,7 @@ def cb_load(_, search, etype, __, ___, ____):
     prevent_initial_call=True,
 )
 def cb_offcanvas(new_n, cancel_n):
+    if not _has_perm("IntelligenceEvent:create"): return no_update
     return ctx.triggered_id == "btn-ie-new"
 
 @callback(
@@ -265,7 +284,7 @@ def cb_offcanvas(new_n, cancel_n):
     prevent_initial_call=True,
 )
 def cb_save(_, title, etype, org_id, event_date, src_url, summary):
-    if not check_permission("IntelligenceEvent", "create"):
+    if not _has_perm("IntelligenceEvent:create"):
         return dbc.Alert("无权限：您没有创建情报事件的权限", color="danger"), no_update, no_update
     if not title or not (org_id or "").strip():
         return dbc.Alert("标题和组织 ID 不能为空", color="danger"), no_update, no_update
@@ -284,6 +303,7 @@ def cb_save(_, title, etype, org_id, event_date, src_url, summary):
     prevent_initial_call=True,
 )
 def cb_open_review(cell, row_data):
+    if not _has_perm("IntelligenceEvent:review"): return no_update, no_update, no_update
     if not cell or cell.get("colId") != "actions":
         return no_update, no_update, no_update
     rowIndex = cell.get("rowIndex")
@@ -306,11 +326,11 @@ def cb_open_review(cell, row_data):
     prevent_initial_call=True,
 )
 def cb_do_review(approve_n, cancel_n, evt_id):
+    if not _has_perm("IntelligenceEvent:review"):
+        return False, no_update, dbc.Alert("无权限：您没有审核情报事件的权限", color="danger", dismissable=True)
     trigger = ctx.triggered_id
     if trigger == "btn-ie-modal-cancel" or not evt_id:
         return False, no_update, no_update
-    if not check_permission("IntelligenceEvent", "review"):
-        return False, no_update, dbc.Alert("无权限：您没有审核情报事件的权限", color="danger", dismissable=True)
     try:
         with get_driver().session() as s:
             s.run("MATCH (e:IntelligenceEvent {event_id: $eid}) SET e.review_status = 'reviewed', e.updated_at = datetime()", eid=evt_id)
@@ -324,10 +344,6 @@ def cb_do_review(approve_n, cancel_n, evt_id):
     except Exception as e:
         return False, no_update, dbc.Alert(f"操作失败：{e}", color="danger", dismissable=True)
 
-
-# ============================================================
-# 监控中心
-# ============================================================
 @callback(
     Output("modal-ie-monitor", "is_open"),
     Output("monitor-list-container", "children"),
@@ -335,6 +351,7 @@ def cb_do_review(approve_n, cancel_n, evt_id):
     prevent_initial_call=True,
 )
 def toggle_monitor_modal(n):
+    if not _has_perm("IntelligenceEvent:create"): return no_update, no_update
     sources = _list_global_sources_raw(get_driver())
     if not sources:
         return True, dbc.Alert("暂无配置的监控源", color="info")
@@ -357,6 +374,7 @@ def toggle_monitor_modal(n):
     prevent_initial_call=True,
 )
 def add_monitor_url(n, url):
+    if not _has_perm("IntelligenceEvent:create"): return no_update, no_update
     if not url:
         return no_update, no_update
     try:
@@ -382,6 +400,7 @@ def add_monitor_url(n, url):
     prevent_initial_call=True,
 )
 def del_monitor_url(n_clicks_list):
+    if not _has_perm("IntelligenceEvent:create"): return no_update
     if not any(n_clicks_list):
         return no_update
     trigger = ctx.triggered_id
@@ -411,7 +430,7 @@ def del_monitor_url(n_clicks_list):
     prevent_initial_call=True,
 )
 def run_monitor(n):
-    if not check_permission("IntelligenceEvent", "create"):
+    if not _has_perm("IntelligenceEvent:create"):
         return dbc.Alert("无权限", color="danger"), [], False
     try:
         result = collect_for_review(time_filter="week")
@@ -435,16 +454,13 @@ def run_monitor(n):
     except Exception as e:
         return dbc.Alert(f"运行失败: {e}", color="danger"), [], False
 
-
-# ============================================================
-# 单篇 URL 抓取
-# ============================================================
 @callback(
     Output("modal-ie-fetch", "is_open", allow_duplicate=True),
     Input("btn-ie-fetch", "n_clicks"),
     prevent_initial_call=True,
 )
 def toggle_fetch_modal(n):
+    if not _has_perm("IntelligenceEvent:create"): return no_update
     return True
 
 def _extract_date_from_html(html_text):
@@ -486,7 +502,7 @@ def _extract_date_from_html(html_text):
     prevent_initial_call=True,
 )
 def cb_fetch_url(n, url):
-    if not check_permission("IntelligenceEvent", "create"):
+    if not _has_perm("IntelligenceEvent:create"):
         return dbc.Alert("无权限执行抓取", color="danger"), {"display": "none"}, no_update, no_update, no_update, no_update, no_update
     if not url or not url.startswith("http"):
         return dbc.Alert("请输入合法的 URL", color="warning"), {"display": "none"}, no_update, no_update, no_update, no_update, no_update
@@ -522,7 +538,6 @@ def cb_fetch_url(n, url):
 网页正文：
 {text}"""
 
-        # ★ 根据模型能力决定是否传 thinking
         create_kwargs = {
             "model": Config.DS_MODEL,
             "messages": [{"role": "user", "content": prompt}],
@@ -571,7 +586,7 @@ def cb_fetch_url(n, url):
     prevent_initial_call=True,
 )
 def cb_save_fetched(n, title, org_name, etype, date, summary, url):
-    if not check_permission("IntelligenceEvent", "create"):
+    if not _has_perm("IntelligenceEvent:create"):
         return no_update, no_update, dbc.Alert("无权限", color="danger")
     if not n:
         return no_update, no_update, no_update
@@ -583,10 +598,6 @@ def cb_save_fetched(n, title, org_name, etype, date, summary, url):
     except Exception as e:
         return no_update, no_update, dbc.Alert(f"入库失败：{e}", color="danger")
 
-
-# ============================================================
-# 监控结果批量入库
-# ============================================================
 @callback(
     Output("modal-monitor-results", "is_open", allow_duplicate=True),
     Output("btn-ie-refresh", "n_clicks", allow_duplicate=True),
@@ -596,7 +607,7 @@ def cb_save_fetched(n, title, org_name, etype, date, summary, url):
     prevent_initial_call=True,
 )
 def cb_save_monitor_results(n, selected_rows):
-    if not check_permission("IntelligenceEvent", "create"):
+    if not _has_perm("IntelligenceEvent:create"):
         return no_update, no_update, dbc.Alert("无权限", color="danger")
     if not n:
         return no_update, no_update, no_update

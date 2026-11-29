@@ -5,11 +5,20 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.queries import _run
 from config import get_driver
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/scientific/evidence-packages", name="证据包")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 STATUS_OPTIONS = [
     {"label": "草稿",   "value": "draft"},
@@ -35,7 +44,6 @@ COLUMNS = [
     {"field": "created_at", "headerName": "创建时间", "width": 130,
      "cellStyle": {"fontSize": "12px", "color": "var(--c-text-muted)"}},
     
-    # ★ 修复：加宽操作列，并强制不换行
     {"field": "actions", "headerName": "操作", "width": 150, "minWidth": 140,
      "sortable": False, "filter": False,
      "cellStyle": {"color": "var(--c-primary)", "cursor": "pointer", 
@@ -71,6 +79,7 @@ def _fetch_packages(keyword="", status=""):
         records = list(s.run(query, status=status, kw=keyword))
     
     rows = []
+    can_review = _has_perm("EvidencePackage:review")
     for r in records:
         ctx_data = {}
         if r.get("query_context"):
@@ -101,7 +110,7 @@ def _fetch_packages(keyword="", status=""):
             "created_at": t_str,
         }
         
-        if row["status"] == "draft":
+        if row["status"] == "draft" and can_review:
             row["actions"] = "🔍 查看 / 审核"
         else:
             row["actions"] = "🔍 查看"
@@ -120,8 +129,9 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-ep-refresh", className="btn-outline-custom"),
+            # 默认隐藏
             html.Button([html.I(className="bi bi-lightning-charge me-1"), "生成证据包"],
-                        id="btn-ep-generate", className="btn-primary-custom"),
+                        id="btn-ep-generate", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -143,7 +153,6 @@ layout = html.Div([
         ),
     ]),
 
-    # 生成证据包表单
     dbc.Offcanvas(
         id="ep-offcanvas", title="生成证据包", placement="end", is_open=False, style={"width": "500px"},
         children=[dbc.Form([
@@ -158,14 +167,12 @@ layout = html.Div([
             html.Div(id="ep-form-feedback", className="mt-3"),
         ])]),
 
-    # 详情与审核抽屉
     dcc.Store(id="store-active-pkg"),
     dbc.Offcanvas(
         id="ep-detail-drawer", title="证据包详情与审核", placement="end", is_open=False, style={"width": "600px"},
         children=[
             html.Div(id="ep-detail-content"),
             html.Hr(),
-            # 评分与审核表单
             html.Div(id="ep-review-form", children=[
                 html.H6("专家评审", style={"fontWeight": "600", "marginBottom": "12px"}),
                 dbc.Row([
@@ -189,6 +196,13 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-ep-generate", "style"),
+    Input("url", "pathname")
+)
+def init_ep_btn(_):
+    return {"display": "inline-block"} if _has_perm("EvidencePackage:create") else {"display": "none"}
 
 @callback(
     Output("ep-grid", "rowData"),
@@ -212,6 +226,7 @@ def cb_load(_, search, status):
     prevent_initial_call=True,
 )
 def cb_offcanvas(new_n, cancel_n):
+    if not _has_perm("EvidencePackage:create"): return no_update
     return ctx.triggered_id == "btn-ep-generate"
 
 @callback(
@@ -225,6 +240,8 @@ def cb_offcanvas(new_n, cancel_n):
     prevent_initial_call=True,
 )
 def cb_generate(_, species, infection_type, resistance):
+    if not _has_perm("EvidencePackage:create"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not species:
         return dbc.Alert("病原物种必填", color="danger"), no_update, no_update
 
@@ -237,7 +254,6 @@ def cb_generate(_, species, infection_type, resistance):
         )
         pkg_id = result.get("_package_id", "unknown")
 
-        # 顺手生成复用事件，挂到知识图谱上
         if pkg_id != "unknown":
             reuse_id = f"REUSE-{uuid.uuid4().hex[:8].upper()}"
             with get_driver().session() as s:
@@ -268,10 +284,6 @@ def cb_generate(_, species, infection_type, resistance):
     except Exception as e:
         return dbc.Alert(f"生成失败：{e}", color="danger"), no_update, no_update
 
-
-# ============================================================
-# 核心改造：点击查看详情
-# ============================================================
 @callback(
     Output("store-active-pkg", "data"),
     Output("ep-detail-drawer", "is_open"),
@@ -283,18 +295,17 @@ def cb_generate(_, species, infection_type, resistance):
 )
 def cb_open_detail(cell, row_data):
     if not cell or cell.get("colId") != "actions":
-        return no_update, no_update, no_update, no_update
+        return [no_update] * 4
 
     rowIndex = cell.get("rowIndex")
     if rowIndex is None or not row_data or len(row_data) <= rowIndex:
-        return no_update, no_update, no_update, no_update
+        return [no_update] * 4
 
     row = row_data[rowIndex]
     pkg_id = row["id"]
     st_raw = str(row.get("status", "")).strip().lower()
-    form_style = {"display": "block"} if st_raw == "draft" else {"display": "none"}
+    form_style = {"display": "block"} if (st_raw == "draft" and _has_perm("EvidencePackage:review")) else {"display": "none"}
 
-    # 从图谱拉取详细的关联证据
     with get_driver().session() as s:
         details = s.run("""
             MATCH (pkg:ScientificEvidencePackage {package_id: $pid})
@@ -312,7 +323,6 @@ def cb_open_detail(cell, row_data):
             ctx_data = json.loads(details["context"]) if isinstance(details["context"], str) else details["context"]
         except: pass
 
-    # 构造抽屉内的展示内容
     content = [
         html.H5(f"包 ID: {pkg_id}", style={"fontFamily": "monospace", "color": "var(--c-primary)"}),
         html.Div([
@@ -338,10 +348,6 @@ def cb_open_detail(cell, row_data):
 
     return pkg_id, True, content, form_style
 
-
-# ============================================================
-# 执行审核与打分
-# ============================================================
 @callback(
     Output("ep-detail-drawer", "is_open", allow_duplicate=True),
     Output("btn-ep-refresh", "n_clicks", allow_duplicate=True),
@@ -354,6 +360,8 @@ def cb_open_detail(cell, row_data):
     prevent_initial_call=True,
 )
 def cb_submit_review(approve_n, reject_n, pkg_id, score, comment):
+    if not _has_perm("EvidencePackage:review"):
+        return False, no_update, dbc.Alert("无审核权限", color="danger")
     trigger = ctx.triggered_id
     if not pkg_id:
         return no_update, no_update, no_update
@@ -362,13 +370,11 @@ def cb_submit_review(approve_n, reject_n, pkg_id, score, comment):
     
     try:
         with get_driver().session() as s:
-            # 1. 更新证据包状态
             s.run("""
                 MATCH (pkg:ScientificEvidencePackage {package_id: $pid})
                 SET pkg.status = $decision, pkg.review_status = $decision, pkg.updated_at = datetime()
             """, pid=pkg_id, decision=decision)
             
-            # 2. 写入包含打分的 Review 记录
             rid = f"REV-{uuid.uuid4().hex[:8].upper()}"
             s.run("""
                 MATCH (pkg:ScientificEvidencePackage {package_id: $pid})
@@ -382,7 +388,6 @@ def cb_submit_review(approve_n, reject_n, pkg_id, score, comment):
                 CREATE (r)-[:REVIEWS]->(pkg)
             """, pid=pkg_id, decision=decision, rid=rid, score=score, comment=comment or "")
 
-            # 3. 顺带把底层的 KnowledgeReuseEvent 确认掉（实现业务闭环）
             s.run("""
                 MATCH (k:KnowledgeReuseEvent)-[:TARGETS_PACKAGE]->(pkg:ScientificEvidencePackage {package_id: $pid})
                 WHERE k.status = 'detected'

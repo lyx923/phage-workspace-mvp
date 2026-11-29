@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import html, dcc, Input, Output, callback
 import dash_bootstrap_components as dbc
+from flask import session
 
 from components.kpi_card import kpi_card
 from data_access.queries import (
@@ -11,8 +12,16 @@ from data_access.queries import (
     list_intelligence_events_for_board,
     list_programs_for_pipeline,
 )
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/ci/intelligence-board", name="情报概览")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 IMPACT_COLORS = {
     "critical": "#991B1B",
@@ -116,7 +125,7 @@ def _pipeline(programs):
                   "border": "1px solid var(--c-border)",
                   "borderRadius": "10px",
                   "padding": "12px", "minHeight": "160px"}),
-            md=2))   # 6 列布局
+            md=2))
 
     return dbc.Row(cols, className="g-2")
 
@@ -131,8 +140,9 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-ib-refresh", className="btn-outline-custom"),
+            # 默认隐藏
             html.A([html.I(className="bi bi-plus-lg me-1"), "添加情报事件"],
-                   href="/ci/events", className="btn-primary-custom"),
+                   href="/ci/events", className="btn-primary-custom", id="btn-ib-add-event", style={"display": "none"}),
         ]),
     ]),
 
@@ -170,6 +180,13 @@ layout = html.Div([
     ]),
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-ib-add-event", "style"),
+    Input("url", "pathname")
+)
+def init_ib_btn(_):
+    return {"display": "inline-block"} if _has_perm("IntelligenceEvent:create") else {"display": "none"}
 
 @callback(
     Output("ib-kpi-row", "children"),

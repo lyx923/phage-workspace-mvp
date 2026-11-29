@@ -9,8 +9,16 @@ from flask import session
 from config import get_driver
 from data_access.queries import list_phages
 from data_access.audit import audit
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/scientific/phage-library", name="噬菌体库")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 FAMILY_OPTIONS = [
     {"label": "Myoviridae",     "value": "Myoviridae"},
@@ -21,7 +29,6 @@ FAMILY_OPTIONS = [
     {"label": "其他",           "value": "other"},
 ]
 
-# ★ v0.7 新增：工程化状态枚举
 ENGINEERING_STATUS_OPTIONS = [
     {"label": "💡 概念设计 (designed)", "value": "designed"},
     {"label": "🛠️ 已构建 (constructed)", "value": "constructed"},
@@ -31,7 +38,6 @@ ENGINEERING_STATUS_OPTIONS = [
 ]
 ENG_STATUS_MAP = {opt["value"]: opt["label"] for opt in ENGINEERING_STATUS_OPTIONS}
 
-# ★ v0.7 新增：工程化改造方法枚举 (PRD 3.3)
 ENGINEERING_METHOD_OPTIONS = [
     {"label": "同源重组 (homologous_recombination)", "value": "homologous_recombination"},
     {"label": "CRISPR-Cas13a 反选择", "value": "CRISPR_Cas13a"},
@@ -40,7 +46,6 @@ ENGINEERING_METHOD_OPTIONS = [
 ]
 ENG_METHOD_MAP = {opt["value"]: opt["label"] for opt in ENGINEERING_METHOD_OPTIONS}
 
-# ★ 扩展后的表格列 (新增 engineering_method 列)
 COLUMNS = [
     {"field": "id", "headerName": "噬菌体 ID", "width": 160, "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
     {"field": "name", "headerName": "名称", "flex": 1, "minWidth": 150},
@@ -48,13 +53,12 @@ COLUMNS = [
     {"field": "family", "headerName": "科", "width": 130},
     {"field": "receptor_target", "headerName": "受体靶点", "width": 130},
     {"field": "eng_status_cn", "headerName": "改造状态", "width": 160},
-    {"field": "engineering_method_cn", "headerName": "改造方法", "width": 180},  # ★ 新增列
+    {"field": "engineering_method_cn", "headerName": "改造方法", "width": 180},
     {"field": "parent_phage_id", "headerName": "亲本噬菌体", "width": 150, "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
     {"field": "inserted_gene_id", "headerName": "携带酶基因", "width": 150, "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
     {"field": "actions", "headerName": "操作", "width": 100, "sortable": False, "filter": False, "cellStyle": {"color": "var(--c-primary)", "cursor": "pointer", "fontWeight": "bold", "textAlign": "center"}},
 ]
 
-# 获取下拉选项
 def _get_wt_phages():
     try:
         with get_driver().session() as s:
@@ -78,7 +82,8 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-ph-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "录入噬菌体"], id="btn-ph-new", className="btn-primary-custom"),
+            # 默认隐藏
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "录入噬菌体"], id="btn-ph-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -94,7 +99,6 @@ layout = html.Div([
         ),
     ]),
 
-    # 录入表单
     dbc.Offcanvas(
         id="ph-offcanvas", title="录入噬菌体", placement="end", is_open=False, style={"width": "520px"},
         children=[dbc.Form([
@@ -102,14 +106,12 @@ layout = html.Div([
             dbc.Row([dbc.Label("科", width=3), dbc.Col(dbc.Select(id="ph-form-family", options=FAMILY_OPTIONS, value="Myoviridae"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("受体靶点", width=3), dbc.Col(dbc.Input(id="ph-form-receptor", placeholder="如 LPS / OmpA"), width=9)], className="mb-3"),
             
-            # ★ v0.7 新增：工程化配置区
             html.Hr(style={"margin": "10px 0 20px 0"}),
             dbc.Row([dbc.Label("是否工程化", width=3), dbc.Col(dbc.Select(id="ph-form-is-eng", options=[{"label": "🧬 是", "value": "true"}, {"label": "🦠 否 (野生型)", "value": "false"}], value="false"), width=9)], className="mb-3"),
             
             dbc.Row(id="ph-form-eng-fields", style={"display": "none"}, children=[
                 dbc.Col(width=12, children=[
                     dbc.Row([dbc.Label("改造状态", width=3), dbc.Col(dbc.Select(id="ph-form-eng-status", options=ENGINEERING_STATUS_OPTIONS, value="designed"), width=9)], className="mb-3"),
-                    # ★ 新增：改造方法下拉框
                     dbc.Row([dbc.Label("改造方法", width=3), dbc.Col(dbc.Select(id="ph-form-eng-method", options=ENGINEERING_METHOD_OPTIONS, value="homologous_recombination"), width=9)], className="mb-3"),
                     dbc.Row([dbc.Label("亲本噬菌体", width=3), dbc.Col(dcc.Dropdown(id="ph-form-parent", options=[], placeholder="选择野生型亲本"), width=9)], className="mb-3"),
                     dbc.Row([dbc.Label("携带酶基因", width=3), dbc.Col(dcc.Dropdown(id="ph-form-enzyme", options=[], placeholder="选择插入的酶基因"), width=9)], className="mb-4"),
@@ -123,7 +125,6 @@ layout = html.Div([
             html.Div(id="ph-form-feedback", className="mt-3"),
         ])]),
 
-    # ★ v0.7 新增：详情与血缘抽屉
     dbc.Offcanvas(
         id="ph-detail-drawer", title="噬菌体详情与血缘", placement="end", is_open=False, style={"width": "550px"},
         children=[
@@ -132,7 +133,14 @@ layout = html.Div([
     )
 ])
 
-# 列表加载
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-ph-new", "style"),
+    Input("url", "pathname")
+)
+def init_ph_btn(_):
+    return {"display": "inline-block"} if _has_perm("Phage:write") else {"display": "none"}
+
 @callback(
     Output("ph-grid", "rowData"),
     Output("ph-count-label", "children"),
@@ -145,7 +153,6 @@ layout = html.Div([
 def cb_load(_, search, family, __):
     try:
         with get_driver().session() as s:
-            # ★ 查询语句新增 p.engineering_method
             q = """
             MATCH (p:Phage)
             WHERE ($kw = '' OR toLower(p.name) CONTAINS toLower($kw) OR toLower(p.phage_id) CONTAINS toLower($kw))
@@ -162,14 +169,13 @@ def cb_load(_, search, family, __):
             for r in rows:
                 r["is_engineered_cn"] = "🧬 工程化" if r.get("is_engineered") else "🦠 野生型"
                 r["eng_status_cn"] = ENG_STATUS_MAP.get(r.get("eng_status"), "")
-                r["engineering_method_cn"] = ENG_METHOD_MAP.get(r.get("eng_method"), r.get("eng_method") or "—")  # ★ 映射改造方法
+                r["engineering_method_cn"] = ENG_METHOD_MAP.get(r.get("eng_method"), r.get("eng_method") or "—") 
                 r["actions"] = "🔍 详情"
                 
             return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"查询失败：{e}", color="danger")
 
-# 打开抽屉 / 加载下拉选项
 @callback(
     Output("ph-offcanvas", "is_open"),
     Output("ph-form-parent", "options"),
@@ -179,11 +185,12 @@ def cb_load(_, search, family, __):
     prevent_initial_call=True,
 )
 def cb_offcanvas(new_n, cancel_n):
+    if not _has_perm("Phage:write"): 
+        return no_update, no_update, no_update
     if ctx.triggered_id == "btn-ph-new":
         return True, _get_wt_phages(), _get_enzymes()
     return False, no_update, no_update
 
-# 控制表单工程化字段的显隐
 @callback(
     Output("ph-form-eng-fields", "style"),
     Input("ph-form-is-eng", "value"),
@@ -191,7 +198,6 @@ def cb_offcanvas(new_n, cancel_n):
 def toggle_eng_fields(is_eng):
     return {"display": "block"} if is_eng == "true" else {"display": "none"}
 
-# 保存
 @callback(
     Output("ph-form-feedback", "children"),
     Output("ph-offcanvas", "is_open", allow_duplicate=True),
@@ -202,12 +208,15 @@ def toggle_eng_fields(is_eng):
     State("ph-form-receptor", "value"),
     State("ph-form-is-eng", "value"),
     State("ph-form-eng-status", "value"),
-    State("ph-form-eng-method", "value"),   # ★ 新增 State
+    State("ph-form-eng-method", "value"),
     State("ph-form-parent", "value"),
     State("ph-form-enzyme", "value"),
     prevent_initial_call=True,
 )
 def cb_save(_, name, family, receptor, is_eng, eng_status, eng_method, parent_id, enzyme_id):
+    if not _has_perm("Phage:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
+        
     if not name or not name.strip():
         return dbc.Alert("名称不能为空", color="danger"), no_update, no_update
     try:
@@ -218,7 +227,6 @@ def cb_save(_, name, family, receptor, is_eng, eng_status, eng_method, parent_id
         is_eng_bool = (is_eng == "true")
         
         with get_driver().session() as s:
-            # 1. 创建/更新噬菌体节点（★ 新增 engineering_method 字段）
             s.run("""
                 MERGE (p:Phage {phage_id: $pid})
                 SET p.name = $name, p.family = $family, p.receptor_target = $rec,
@@ -231,12 +239,9 @@ def cb_save(_, name, family, receptor, is_eng, eng_status, eng_method, parent_id
                  eng_method=eng_method if is_eng_bool else None,
                  parent_id=parent_id if is_eng_bool else None, creator=creator)
             
-            # 2. 如果工程化，处理血缘关系
             if is_eng_bool:
-                # 清除旧关系
                 s.run("MATCH (p:Phage {phage_id: $pid})-[r:ENGINEERED_FROM|DISPLAYS]->() DELETE r", pid=phage_id)
                 
-                # 建立 ENGINEERED_FROM 亲本关系（★ 使用用户填写的改造方法）
                 if parent_id:
                     s.run("""
                         MATCH (p:Phage {phage_id: $pid})
@@ -244,7 +249,6 @@ def cb_save(_, name, family, receptor, is_eng, eng_status, eng_method, parent_id
                         CREATE (p)-[:ENGINEERED_FROM {method: $method, edit_date: date()}]->(parent)
                     """, pid=phage_id, parent_id=parent_id, method=eng_method or "homologous_recombination")
                 
-                # 建立 DISPLAYS 酶基因关系
                 if enzyme_id:
                     s.run("""
                         MATCH (p:Phage {phage_id: $pid})
@@ -257,7 +261,6 @@ def cb_save(_, name, family, receptor, is_eng, eng_status, eng_method, parent_id
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-# ★ v0.7 详情与血缘展示
 @callback(
     Output("ph-detail-drawer", "is_open"),
     Output("ph-detail-content", "children"),
@@ -274,7 +277,6 @@ def show_detail(cell, data):
     
     try:
         with get_driver().session() as s:
-            # 查询详情和关联
             res = s.run("""
                 MATCH (p:Phage {phage_id: $pid})
                 OPTIONAL MATCH (p)-[r:ENGINEERED_FROM]->(parent:Phage)
@@ -291,7 +293,6 @@ def show_detail(cell, data):
             eg = dict(res["eg"]) if res["eg"] else None
             d_rel = dict(res["d"]) if res["d"] else None
 
-        # 构造 UI
         content = [
             html.H4(p.get("name"), style={"color": "var(--c-primary)", "marginBottom": "4px"}),
             html.Div(p.get("phage_id"), style={"fontFamily": "monospace", "fontSize": "12px", "color": "var(--c-text-muted)", "marginBottom": "20px"}),
@@ -303,22 +304,17 @@ def show_detail(cell, data):
                 dbc.Col([html.Div("类型", className="text-muted small"), html.Div("🧬 工程化" if p.get("is_engineered") else "🦠 野生型", style={"fontWeight": "600"})], width=6),
                 dbc.Col([html.Div("改造状态", className="text-muted small"), html.Div(ENG_STATUS_MAP.get(p.get("engineering_status"), "—"))], width=6),
             ], className="mb-4"),
-            # ★ 新增：改造方法展示
             dbc.Row([
                 dbc.Col([html.Div("改造方法", className="text-muted small"), 
                          html.Div(ENG_METHOD_MAP.get(p.get("engineering_method"), p.get("engineering_method") or "—"))], width=12),
             ], className="mb-4"),
         ]
 
-        # 如果是工程化噬菌体，渲染血缘图
         if p.get("is_engineered"):
             content.append(html.Hr())
             content.append(html.H6([html.I(className="bi bi-diagram-3 me-2"), "工程化血缘"], style={"fontWeight": "600", "marginBottom": "16px"}))
             
-            # 血缘卡片
             blood_line = []
-            
-            # 1. 亲本
             if parent:
                 blood_line.append(html.Div([
                     html.Div("野生型亲本", style={"fontSize": "11px", "color": "#64748B", "marginBottom": "4px"}),
@@ -331,14 +327,12 @@ def show_detail(cell, data):
             else:
                 blood_line.append(html.Div("⚠️ 未关联亲本", style={"textAlign": "center", "color": "var(--c-warning)", "marginBottom": "12px"}))
 
-            # 2. 改造方法（★ 从关系的 method 属性读取，与表单中填写的值一致）
             method_text = ENG_METHOD_MAP.get(rel.get("method") if rel else None, "未知方法") if rel else "未知方法"
             blood_line.append(html.Div([
                 html.I(className="bi bi-arrow-down", style={"fontSize": "20px", "color": "#CBD5E1"}),
                 html.Div(f"改造方法: {method_text}", style={"fontSize": "11px", "color": "#64748B", "marginTop": "4px"})
             ], style={"display": "flex", "flexDirection": "column", "alignItems": "center", "marginBottom": "12px"}))
 
-            # 3. 当前工程噬菌体
             blood_line.append(html.Div([
                 html.Div("本株 (工程化)", style={"fontSize": "11px", "color": "#64748B", "marginBottom": "4px"}),
                 html.Div([
@@ -347,7 +341,6 @@ def show_detail(cell, data):
                 ], style={"background": "#EFF6FF", "border": "1px solid #BFDBFE", "padding": "10px 14px", "borderRadius": "8px"})
             ], style={"marginBottom": "16px", "textAlign": "center"}))
 
-            # 4. 携带的酶基因
             if eg:
                 blood_line.append(html.Div([
                     html.Div("携带酶基因", style={"fontSize": "11px", "color": "#64748B", "marginBottom": "4px"}),

@@ -17,10 +17,18 @@ from src.agents.core import (
 )
 from src.agents.core.models import RelationRequestStatus
 from src.agents.core.model_registry import get_model_registry
-from src.agents.core.intent_router import IntentRouter, IntentType # 🌟 新增
+from src.agents.core.intent_router import IntentRouter, IntentType
 from datetime import datetime, timezone, timedelta
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/agent/task-center", name="任务中心")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 STATUS_MAP = {
     "DRAFT": "📝 草稿", "UNDERSTANDING": "🧠 理解中", "PLANNING": "📝 规划中",
@@ -87,7 +95,6 @@ TASK_TEMPLATE_OPTIONS = [
     {"label": "系统：测试模型路由决策（TEST-ROUTER）", "value": "TEST-ROUTER"}, 
 ]
 
-
 def _current_identity():
     user = session.get("user") or {}
     return {
@@ -97,30 +104,17 @@ def _current_identity():
     }
 
 def _fmt_time(ts):
-    """将 Neo4j 时间格式化为本地时间（东八区） YYYY-MM-DD HH:MM:SS"""
-    if not ts:
-        return ""
+    if not ts: return ""
     ts_str = str(ts)
     try:
-        # 处理 Neo4j 返回的带时区的 ISO 字符串
         if "T" in ts_str:
-            # 兼容 'Z' 后缀和 '+00:00' 后缀
             clean_ts = ts_str.replace("Z", "+00:00")
-            # 如果带微秒，先截断微秒，避免解析问题（或者直接用 fromisoformat 兼容）
             dt = datetime.fromisoformat(clean_ts)
-            
-            # 如果原本没有时区信息，假设它是 UTC 时间
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-                
-            # 转换为东八区时间
+            if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
             dt_cn = dt.astimezone(timezone(timedelta(hours=8)))
             return dt_cn.strftime("%Y-%m-%d %H:%M:%S")
-        else:
-            return ts_str[:19]
-    except Exception:
-        # 如果解析失败，退回最原始的截断方式
-        return ts_str[:19].replace("T", " ")
+        else: return ts_str[:19]
+    except Exception: return ts_str[:19].replace("T", " ")
 
 
 layout = html.Div([
@@ -131,18 +125,19 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button("刷新", id="btn-agent-v2-refresh", className="btn-outline-custom"),
-            html.Button("新建任务", id="btn-agent-v2-new", className="btn-primary-custom"),
+            html.Button("新建任务", id="btn-agent-v2-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     
-    # 🌟 新增：全局 AI 意图助手
-    dbc.Card(className="mb-3 shadow-sm", children=[
-        dbc.CardBody([
-            html.H6([html.I(className="bi bi-stars me-2"), "AI 智能任务入口"], className="card-title text-primary"),
-            html.Div("用自然语言描述你的需求（例如：帮我生成长时间-PATH-004 最近的情报简报）", style={"fontSize": "12px", "color": "gray", "marginBottom": "8px"}),
-            dbc.InputGroup([
-                dbc.Input(id="agent-v2-intent-input", placeholder="输入任务描述，由 AI 自动解析并创建任务..."),
-                dbc.Button("自动创建任务", id="btn-agent-v2-intent-submit", color="primary"),
+    html.Div(id="agent-v2-ai-entry-wrap", style={"display": "none"}, children=[
+        dbc.Card(className="mb-3 shadow-sm", children=[
+            dbc.CardBody([
+                html.H6([html.I(className="bi bi-stars me-2"), "AI 智能任务入口"], className="card-title text-primary"),
+                html.Div("用自然语言描述你的需求（例如：帮我生成长时间-PATH-004 最近的情报简报）", style={"fontSize": "12px", "color": "gray", "marginBottom": "8px"}),
+                dbc.InputGroup([
+                    dbc.Input(id="agent-v2-intent-input", placeholder="输入任务描述，由 AI 自动解析并创建任务..."),
+                    dbc.Button("自动创建任务", id="btn-agent-v2-intent-submit", color="primary"),
+                ])
             ])
         ])
     ]),
@@ -282,14 +277,26 @@ layout = html.Div([
     ),
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-agent-v2-new", "style"),
+    Output("agent-v2-ai-entry-wrap", "style"),
+    Input("url", "pathname")
+)
+def init_task_center_buttons(_):
+    has_create = _has_perm("AgentTask:create")
+    return (
+        {"display": "inline-block"} if has_create else {"display": "none"},
+        {"display": "block"} if has_create else {"display": "none"}
+    )
 
 @callback(
     Output("agent-v2-create-drawer", "is_open"),
     Input("btn-agent-v2-new", "n_clicks"), Input("btn-agent-v2-create-cancel", "n_clicks"), prevent_initial_call=True,
 )
 def toggle_create_drawer(_, __):
+    if not _has_perm("AgentTask:create"): return no_update
     return ctx.triggered_id == "btn-agent-v2-new"
-
 
 @callback(
     Output("agent-v2-batch-selector", "options"),
@@ -298,6 +305,7 @@ def toggle_create_drawer(_, __):
     prevent_initial_call=True,
 )
 def load_dropdown_options(_):
+    if not _has_perm("AgentTask:create"): return [], []
     try:
         rt = get_agent_runtime()
     except Exception as e:
@@ -309,16 +317,13 @@ def load_dropdown_options(_):
         path_opts = [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in pathogens if r['id']]
     return batch_opts, path_opts
 
-
 @callback(Output("agent-v2-batch-id", "value"), Input("agent-v2-batch-selector", "value"), prevent_initial_call=True)
 def fill_batch_id(batch_id):
     return batch_id or no_update
 
-
 @callback(Output("agent-v2-pathogen-id", "value"), Input("agent-v2-pathogen-selector", "value"), prevent_initial_call=True)
 def fill_pathogen_id(pathogen_id):
     return pathogen_id or no_update
-
 
 @callback(
     Output("agent-v2-s1-fields", "style"), Output("agent-v2-s2-fields", "style"), Output("agent-v2-i1-fields", "style"),
@@ -354,6 +359,7 @@ def _query_task_list():
             "MATCH (t:AgentTask) RETURN t.task_id AS task_id, t.title AS title, t.domain AS domain, t.risk_level AS risk_level, t.status AS status, t.submitted_by AS submitted_by, toString(t.created_at) AS created_at ORDER BY t.created_at DESC LIMIT 100"
         ))
     result_rows = []
+    can_cancel = _has_perm("AgentTask:cancel")
     for r in rows:
         d = dict(r)
         d["status_cn"] = STATUS_MAP.get(d.get("status"), d.get("status", "未知"))
@@ -361,7 +367,7 @@ def _query_task_list():
         d["risk_cn"] = RISK_MAP.get(d.get("risk_level"), d.get("risk_level", "未知"))
         d["created_at"] = _fmt_time(d.get("created_at", ""))
         d["action"] = "查看"
-        d["delete"] = "删除"
+        d["delete"] = "删除" if can_cancel else "—"
         result_rows.append(d)
     return result_rows
 
@@ -404,6 +410,7 @@ def refresh_tasks_on_button_click(*_):
     prevent_initial_call=True,
 )
 def create_agent_task(_, template_id, batch_id, s2_phage, s2_host, pathogen_id, date_from, date_to):
+    if not _has_perm("AgentTask:create"): return no_update, dbc.Alert("无操作权限", color="danger"), no_update
     identity = _current_identity()
     if not identity["id"]:
         return no_update, dbc.Alert("请先登录", color="danger"), no_update
@@ -469,6 +476,7 @@ def handle_grid_click(cell, row_data):
     if col_id == "action":
         return task_id, True, no_update, no_update
     elif col_id == "delete":
+        if not _has_perm("AgentTask:cancel"): return no_update, no_update, no_update, no_update
         return no_update, no_update, task_id, True
     return no_update, no_update, no_update, no_update
 
@@ -478,6 +486,7 @@ def handle_grid_click(cell, row_data):
     Input("btn-agent-v2-del-confirm", "n_clicks"), Input("btn-agent-v2-del-cancel", "n_clicks"), State("store-agent-v2-delete-id", "data"), prevent_initial_call=True,
 )
 def confirm_delete_task(confirm_n, cancel_n, task_id):
+    if not _has_perm("AgentTask:cancel"): return False, no_update, dbc.Alert("无操作权限", color="danger")
     if ctx.triggered_id == "btn-agent-v2-del-cancel" or not task_id:
         return False, no_update, no_update
     try:
@@ -508,7 +517,6 @@ def _render_artifact(a):
     
     content_body = []
     
-    # 🌟 核心升级：如果是情报简报或最终报告，优先渲染 Markdown 富文本
     if a.artifact_type.value in {"intelligence_brief_draft", "final_report"}:
         text_content = a.content.get("brief_content") or a.content.get("summary_text")
         if text_content:
@@ -524,7 +532,6 @@ def _render_artifact(a):
                 )
             ], open=True))
     
-    # 兜底：保留原始 JSON，方便调试和追溯
     content_body.append(html.Details([
         html.Summary("🔍 查看完整结构化数据 (JSON)", style={"cursor": "pointer", "fontSize": "12px", "color": "var(--c-text-muted)", "marginTop": "12px"}),
         html.Pre(json.dumps(a.content, ensure_ascii=False, indent=2, default=str),
@@ -642,17 +649,19 @@ def load_task_detail(task_id, _):
             for e in events
         ]) if events else html.Div("暂无审计事件", style={"color": "var(--c-text-muted)"})
         
-        is_reviewer = _current_identity()["role"] in {"data_manager", "admin"}
-        plan_approve = shown if (task.status == TaskStatus.PLAN_REVIEW and is_reviewer) else hidden
+        can_approve = _has_perm("AgentTask:approve")
+        can_cancel = _has_perm("AgentTask:cancel")
+
+        plan_approve = shown if (task.status == TaskStatus.PLAN_REVIEW and can_approve) else hidden
         
         has_pending_step = plan is not None and any(s.status == StepStatus.PENDING for s in plan.steps)
-        execute = shown if task.status in {TaskStatus.APPROVED, TaskStatus.EXECUTING} and has_pending_step else hidden
+        execute = shown if task.status in {TaskStatus.APPROVED, TaskStatus.EXECUTING} and has_pending_step and can_approve else hidden
         
-        is_result_review = (task.status == TaskStatus.RESULT_REVIEW and is_reviewer)
+        is_result_review = (task.status == TaskStatus.RESULT_REVIEW and can_approve)
         has_failed_step = plan is not None and any(s.status == StepStatus.FAILED for s in plan.steps)
         has_revisable_artifact = any(a.status in {ArtifactStatus.NEEDS_REVISION, ArtifactStatus.PARTIALLY_APPROVED} for a in artifacts)
-        takeover_visible = shown if task.status in {TaskStatus.EXECUTING, TaskStatus.WAITING_INPUT, TaskStatus.WAITING_APPROVAL} else hidden
-        input_panel_style = shown if task.status == TaskStatus.WAITING_INPUT else hidden
+        takeover_visible = shown if task.status in {TaskStatus.EXECUTING, TaskStatus.WAITING_INPUT, TaskStatus.WAITING_APPROVAL} and can_cancel else hidden
+        input_panel_style = shown if task.status == TaskStatus.WAITING_INPUT and can_approve else hidden
         
         scope = task.scope or {}
         last_input = scope.get("last_human_input")
@@ -720,12 +729,12 @@ def load_task_detail(task_id, _):
             shown if is_result_review else hidden,
             shown if is_result_review else hidden,
             shown if is_result_review else hidden,
-            shown if (task.status in {TaskStatus.FAILED, TaskStatus.PAUSED} and has_failed_step) else hidden,
-            shown if (task.status == TaskStatus.NEEDS_REVISION and has_revisable_artifact) else hidden,
-            shown if task.status == TaskStatus.NEEDS_REVISION else hidden,
-            shown if task.status in {TaskStatus.EXECUTING, TaskStatus.WAITING_INPUT, TaskStatus.WAITING_APPROVAL} else hidden,
-            shown if task.status == TaskStatus.PAUSED else hidden,
-            shown if task.status not in {TaskStatus.CANCELLED, TaskStatus.COMPLETED, TaskStatus.REJECTED} else hidden,
+            shown if (task.status in {TaskStatus.FAILED, TaskStatus.PAUSED} and has_failed_step and can_approve) else hidden,
+            shown if (task.status == TaskStatus.NEEDS_REVISION and has_revisable_artifact and can_approve) else hidden,
+            shown if (task.status == TaskStatus.NEEDS_REVISION and can_approve) else hidden,
+            shown if (task.status in {TaskStatus.EXECUTING, TaskStatus.WAITING_INPUT, TaskStatus.WAITING_APPROVAL} and can_cancel) else hidden,
+            shown if (task.status == TaskStatus.PAUSED and can_cancel) else hidden,
+            shown if (task.status not in {TaskStatus.CANCELLED, TaskStatus.COMPLETED, TaskStatus.REJECTED} and can_cancel) else hidden,
             takeover_visible,
             input_panel_style,
             input_context,
@@ -876,9 +885,8 @@ def _template_generated_by(task_type):
     Input("btn-agent-v2-plan-approve", "n_clicks"), State("store-agent-v2-task-id", "data"), prevent_initial_call=True,
 )
 def approve_plan(_, task_id):
+    if not _has_perm("AgentTask:approve"): return dbc.Alert("无审核权限", color="danger"), no_update
     identity = _current_identity()
-    if identity["role"] not in {"data_manager", "admin"}:
-        return dbc.Alert("无审核权限", color="danger"), no_update
     try:
         rt = get_agent_runtime()
         task = rt.task_repository.get(task_id)
@@ -911,6 +919,7 @@ def approve_plan(_, task_id):
     Input("btn-agent-v2-execute", "n_clicks"), State("store-agent-v2-task-id", "data"), prevent_initial_call=True,
 )
 def execute_task(_, task_id):
+    if not _has_perm("AgentTask:approve"): return dbc.Alert("无审核权限", color="danger"), no_update, False, []
     identity = _current_identity()
     try:
         rt = get_agent_runtime()
@@ -959,7 +968,6 @@ def execute_task(_, task_id):
         return dbc.Alert(f"执行失败：{e}", color="danger"), no_update, False, []
 
 
-# 🌟 新增：确认使用选中的模型执行
 @callback(
     Output("agent-v2-feedback", "children", allow_duplicate=True), Output("btn-agent-v2-refresh", "n_clicks", allow_duplicate=True),
     Output("agent-v2-model-modal", "is_open", allow_duplicate=True),
@@ -967,6 +975,7 @@ def execute_task(_, task_id):
     State("store-agent-v2-task-id", "data"), State("agent-v2-model-radio", "value"), prevent_initial_call=True,
 )
 def confirm_execute_task(confirm_n, cancel_n, task_id, selected_model_id):
+    if not _has_perm("AgentTask:approve"): return dbc.Alert("无审核权限", color="danger"), no_update, False
     if ctx.triggered_id == "btn-agent-v2-model-cancel":
         return no_update, no_update, False
     if not task_id or not selected_model_id:
@@ -1000,9 +1009,8 @@ def confirm_execute_task(confirm_n, cancel_n, task_id, selected_model_id):
     State("store-agent-v2-task-id", "data"), State("agent-v2-intervention-reason", "value"), prevent_initial_call=True,
 )
 def review_result(approve_n, partial_n, reject_n, reject_final_n, task_id, reason):
+    if not _has_perm("AgentTask:approve"): return dbc.Alert("无审核权限", color="danger"), no_update
     identity = _current_identity()
-    if identity["role"] not in {"data_manager", "admin"}:
-        return dbc.Alert("无审核权限", color="danger"), no_update
     trigger = ctx.triggered_id
     if not trigger or not task_id:
         return no_update, no_update
@@ -1054,6 +1062,7 @@ def review_result(approve_n, partial_n, reject_n, reject_final_n, task_id, reaso
     State("store-agent-v2-task-id", "data"), State("agent-v2-intervention-reason", "value"), prevent_initial_call=True,
 )
 def dispatch_action(retry_n, revise_n, replan_n, pause_n, resume_n, cancel_n, task_id, reason):
+    if not _has_perm("AgentTask:cancel"): return dbc.Alert("无操作权限", color="danger"), no_update
     trigger = ctx.triggered_id
     print(f"🚀 触发动作: {trigger} | 任务ID: {task_id} | 原因: {reason}")
 
@@ -1128,6 +1137,7 @@ def dispatch_action(retry_n, revise_n, replan_n, pause_n, resume_n, cancel_n, ta
     prevent_initial_call=True,
 )
 def takeover_task(_, task_id, reason):
+    if not _has_perm("AgentTask:cancel"): return dbc.Alert("无操作权限", color="danger"), no_update
     if not task_id:
         return no_update, no_update
     if not reason or not reason.strip():
@@ -1155,6 +1165,7 @@ def takeover_task(_, task_id, reason):
     prevent_initial_call=True,
 )
 def provide_input_task(_, task_id, input_json, reason):
+    if not _has_perm("AgentTask:approve"): return dbc.Alert("无操作权限", color="danger"), no_update
     if not task_id:
         return no_update, no_update
     if not reason or not reason.strip():
@@ -1181,7 +1192,6 @@ def provide_input_task(_, task_id, input_json, reason):
         return dbc.Alert(f"提交失败：{e}", color="danger"), no_update
 
 
-# 🌟 新增：智能意图解析与任务创建
 @callback(
     Output("agent-v2-feedback", "children", allow_duplicate=True),
     Output("btn-agent-v2-refresh", "n_clicks", allow_duplicate=True),
@@ -1191,6 +1201,7 @@ def provide_input_task(_, task_id, input_json, reason):
     prevent_initial_call=True,
 )
 def handle_intent_submit(_, text):
+    if not _has_perm("AgentTask:create"): return dbc.Alert("无创建任务权限", color="danger"), no_update, no_update
     if not text or not text.strip():
         return dbc.Alert("请输入任务描述", color="warning"), no_update, no_update
         

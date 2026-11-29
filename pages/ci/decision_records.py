@@ -4,12 +4,21 @@ from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
 import json
+from flask import session
 
 from data_access.queries import list_decision_records, _run
 from data_access.mutations import add_decision_record
 from config import get_driver
+from auth import get_user_permissions, check_permission
 
 dash.register_page(__name__, path="/ci/decision-records", name="决策记录")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 DECISION_TYPE_OPTIONS = [
     {"label": "监控",       "value": "monitor"},
@@ -72,7 +81,8 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-dr-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-magic me-1"), "生成简报并决策"], id="btn-dr-new", className="btn-primary-custom"),
+            # 默认隐藏
+            html.Button([html.I(className="bi bi-magic me-1"), "生成简报并决策"], id="btn-dr-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -86,7 +96,6 @@ layout = html.Div([
                    style={"height": None, "minHeight": "420px"}),
     ]),
 
-    # 智能录入表单
     dbc.Offcanvas(
         id="dr-offcanvas", title="生成简报并记录决策", placement="end", is_open=False, style={"width": "650px"},
         children=[
@@ -113,7 +122,6 @@ layout = html.Div([
             dcc.Store(id="store-dr-brief-id")
         ]),
         
-    # 复盘抽屉
     dcc.Store(id="store-review-decision-id"),
     dbc.Offcanvas(
         id="dr-review-offcanvas", title="复盘决策结果", placement="end", is_open=False, style={"width": "400px"},
@@ -127,7 +135,6 @@ layout = html.Div([
         ]
     ),
 
-    # ★ 核心改造：查看简报抽屉（加入审核按钮）
     dcc.Store(id="store-view-brief-id"),
     dbc.Offcanvas(
         id="dr-view-brief", title="原始简报内容与审核", placement="end", is_open=False, style={"width": "600px"},
@@ -145,6 +152,13 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-dr-new", "style"),
+    Input("url", "pathname")
+)
+def init_dr_btn(_):
+    return {"display": "inline-block"} if _has_perm("DecisionRecord:write") else {"display": "none"}
 
 @callback(
     Output("dr-grid", "rowData"),
@@ -161,10 +175,11 @@ layout = html.Div([
 def cb_load(_, search, dtype, __, ___, ____, _____):
     try:
         rows = list_decision_records(keyword=search or "", decision_type=dtype or "")
+        can_write = _has_perm("DecisionRecord:write")
         for r in rows:
             r["type_cn"] = TYPE_MAP.get(r.get("decision_type", ""), r.get("decision_type", ""))
             r["outcome_cn"] = OUTCOME_MAP.get(r.get("outcome_status", ""), r.get("outcome_status", ""))
-            r["actions"] = "👉 复盘"
+            r["actions"] = "👉 复盘" if can_write else "—"
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}", color="danger", className="mb-3")
@@ -179,6 +194,7 @@ def cb_load(_, search, dtype, __, ___, ____, _____):
     prevent_initial_call=True,
 )
 def cb_open_offcanvas(new_n):
+    if not _has_perm("DecisionRecord:write"): return no_update, no_update, no_update, no_update
     return True, {"display": "block"}, {"display": "none"}, None
 
 
@@ -191,6 +207,7 @@ def cb_open_offcanvas(new_n):
     prevent_initial_call=True,
 )
 def cb_analyze_org(n, org_id):
+    if not _has_perm("DecisionRecord:write"): return dbc.Alert("无操作权限", color="danger"), None, {"display": "none"}
     if not org_id:
         return dbc.Alert("请先选择组织", color="warning"), None, {"display": "none"}
 
@@ -237,6 +254,7 @@ def cb_analyze_org(n, org_id):
     prevent_initial_call=True,
 )
 def cb_save(_, brief_id, dtype, summary, rationale, owner):
+    if not _has_perm("DecisionRecord:write"): return dbc.Alert("无操作权限", color="danger"), no_update
     if not brief_id or not (summary or "").strip():
         return dbc.Alert("简报未生成或摘要为空", color="danger"), no_update
     try:
@@ -259,6 +277,7 @@ def cb_save(_, brief_id, dtype, summary, rationale, owner):
     prevent_initial_call=True,
 )
 def cb_open_review(cell, row_data):
+    if not _has_perm("DecisionRecord:write"): return no_update, no_update, no_update, no_update
     if not cell or cell.get("colId") != "actions": return no_update, no_update, no_update, no_update
     rowIndex = cell.get("rowIndex")
     if rowIndex is None or not row_data or len(row_data) <= rowIndex: return no_update, no_update, no_update, no_update
@@ -286,6 +305,7 @@ def cb_open_review(cell, row_data):
     prevent_initial_call=True,
 )
 def cb_save_review(n, dec_id, new_outcome):
+    if not _has_perm("DecisionRecord:write"): return no_update, no_update, dbc.Alert("无操作权限", color="danger")
     if not dec_id or not new_outcome: return no_update, no_update, dbc.Alert("数据缺失", color="danger")
     try:
         with get_driver().session() as s:
@@ -295,7 +315,6 @@ def cb_save_review(n, dec_id, new_outcome):
         return no_update, no_update, dbc.Alert(f"修改失败：{e}", color="danger")
 
 
-# ★ 核心改造：点击 brief_id 查看原始简报，并判断是否需要展示审核按钮
 @callback(
     Output("dr-view-brief", "is_open"),
     Output("dr-view-brief-content", "children"),
@@ -335,8 +354,7 @@ def cb_view_brief(cell, row_data):
         if row.get("ca"):
             try:
                 ca = json.loads(row["ca"]) if isinstance(row["ca"], str) else row["ca"]
-            except:
-                pass
+            except: pass
 
         threats = [t.get("signal_text") for t in ca.get("threats", [])]
         opps = [o.get("signal_text") for o in ca.get("opportunities", [])]
@@ -358,14 +376,13 @@ def cb_view_brief(cell, row_data):
             html.Ul([html.Li(o) for o in opps] if opps else [html.Li("无")], style={"fontSize": "13px"}),
         ]
         
-        # 只有 pending 状态才显示审核按钮
-        action_style = {"display": "block"} if status == "pending" else {"display": "none"}
+        # 需要 IntelligenceProduct:review 权限才能审核简报
+        action_style = {"display": "block"} if (status == "pending" and _has_perm("IntelligenceProduct:review")) else {"display": "none"}
         
         return True, ui, brief_id, action_style
     except Exception as e:
         return True, dbc.Alert(f"读取简报失败：{e}", color="danger"), None, {"display": "none"}
 
-# ★ 执行审核动作
 @callback(
     Output("dr-view-brief", "is_open", allow_duplicate=True),
     Output("btn-dr-refresh", "n_clicks", allow_duplicate=True),
@@ -375,6 +392,7 @@ def cb_view_brief(cell, row_data):
     prevent_initial_call=True,
 )
 def cb_do_brief_review(approve_n, reject_n, brief_id):
+    if not _has_perm("IntelligenceProduct:review"): return no_update, no_update
     trigger = ctx.triggered_id
     if not brief_id or trigger not in ["btn-dr-brief-approve", "btn-dr-brief-reject"]:
         return no_update, no_update

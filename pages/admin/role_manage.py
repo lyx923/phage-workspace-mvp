@@ -5,10 +5,17 @@ import dash_bootstrap_components as dbc
 from config import get_driver
 from src.shared.audit_service import write_audit_event
 from flask import session
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/role-manage", name="角色管理")
 
-# ★ 完全对齐左侧菜单结构：一级为页面，二级为按钮
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 PERMISSION_TREE = {
     "🤖 AGENT 域": {
         "任务中心": {
@@ -114,6 +121,12 @@ PERMISSION_TREE = {
     }
 }
 
+# ★ 辅助：维护一个扁平的 menu_key 列表，顺序与生成组件时的顺序完全一致
+FLAT_MENU_KEYS = []
+for domain_name, pages in PERMISSION_TREE.items():
+    for page_name, page_data in pages.items():
+        FLAT_MENU_KEYS.append(page_data["menu"][0])
+
 def _init_all_permissions():
     with get_driver().session() as s:
         for domain, pages in PERMISSION_TREE.items():
@@ -125,9 +138,6 @@ def _init_all_permissions():
 
 _init_all_permissions()
 
-# ============================================================
-# 辅助渲染函数：生成单个功能卡片
-# ============================================================
 def _make_perm_card(role_key, page_name, page_data, my_perms):
     menu_key, menu_label = page_data["menu"]
     buttons = page_data["buttons"]
@@ -136,7 +146,6 @@ def _make_perm_card(role_key, page_name, page_data, my_perms):
     button_checked = [b[0] for b in buttons if b[0] in my_perms]
 
     return dbc.Card([
-        # 卡片头部：功能名称 + 页面访问开关
         dbc.CardHeader([
             html.Div(menu_label, style={"fontWeight": "700", "fontSize": "14px", "color": "var(--c-text)"}),
             dbc.Switch(
@@ -147,7 +156,6 @@ def _make_perm_card(role_key, page_name, page_data, my_perms):
             )
         ], className="d-flex justify-content-between align-items-center py-2", style={"backgroundColor": "#F8FAFC"}),
         
-        # 卡片主体：按钮权限列表
         dbc.CardBody([
             dcc.Checklist(
                 id={"type": "perm-checklist", "index": role_key, "page": page_name},
@@ -172,7 +180,7 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-rm-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "新增角色"], id="btn-rm-new", className="btn-primary-custom"),
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "新增角色"], id="btn-rm-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="surface-card", style={"padding": "20px"}, children=[html.Div(id="rm-grid-placeholder")]),
@@ -226,17 +234,29 @@ layout = html.Div([
     )
 ])
 
+@callback(
+    Output("btn-rm-new", "style"),
+    Input("url", "pathname")
+)
+def init_rm_btn(_):
+    return {"display": "inline-block"} if _has_perm("system:role:write") else {"display": "none"}
+
 def _render_rm_table(rows):
     if not rows: return html.Div("暂无数据", style={"textAlign": "center", "padding": "30px", "color": "var(--c-text-muted)"})
     trs = []
+    can_write = _has_perm("system:role:write")
+    can_perms = _has_perm("system:role:perms")
+    
     for r in rows:
         if r["role_key"] in ["admin", "agent"]:
             actions = html.Td("系统内置", style={"color": "var(--c-text-muted)", "textAlign": "center"})
         else:
-            actions = html.Td([
-                html.Button([html.I(className="bi bi-gear me-1"), "分配权限"], id={"type": "btn-rm-perms", "index": r["role_key"]}, className="btn btn-sm btn-link text-decoration-none fw-bold p-0 me-3"),
-                html.Button([html.I(className="bi bi-trash me-1"), "删除"], id={"type": "btn-rm-delete", "index": r["role_key"]}, className="btn btn-sm btn-link text-danger text-decoration-none fw-bold p-0")
-            ], style={"textAlign": "center"})
+            btns = []
+            if can_perms:
+                btns.append(html.Button([html.I(className="bi bi-gear me-1"), "分配权限"], id={"type": "btn-rm-perms", "index": r["role_key"]}, className="btn btn-sm btn-link text-decoration-none fw-bold p-0 me-3"))
+            if can_write:
+                btns.append(html.Button([html.I(className="bi bi-trash me-1"), "删除"], id={"type": "btn-rm-delete", "index": r["role_key"]}, className="btn btn-sm btn-link text-danger text-decoration-none fw-bold p-0"))
+            actions = html.Td(btns, style={"textAlign": "center"})
             
         trs.append(html.Tr([
             html.Td(r["role_key"], style={"fontFamily": "monospace"}),
@@ -268,7 +288,9 @@ def cb_load_roles(_, __, ___, ____, _____):
         return None, dbc.Alert(f"加载失败: {e}", color="danger")
 
 @callback(Output("rm-offcanvas", "is_open"), Input("btn-rm-new", "n_clicks"), Input("btn-rm-cancel", "n_clicks"), prevent_initial_call=True)
-def cb_toggle_rm(new_n, cancel_n): return ctx.triggered_id == "btn-rm-new"
+def cb_toggle_rm(new_n, cancel_n): 
+    if not _has_perm("system:role:write"): return no_update
+    return ctx.triggered_id == "btn-rm-new"
 
 @callback(
     Output("rm-form-feedback", "children"),
@@ -278,6 +300,7 @@ def cb_toggle_rm(new_n, cancel_n): return ctx.triggered_id == "btn-rm-new"
     prevent_initial_call=True,
 )
 def cb_save_role(_, role_key, name, desc):
+    if not _has_perm("system:role:write"): return dbc.Alert("无操作权限", color="danger"), no_update
     if not role_key or not name: return dbc.Alert("必填项缺失", color="danger"), no_update
     try:
         with get_driver().session() as s:
@@ -297,6 +320,7 @@ def cb_save_role(_, role_key, name, desc):
     prevent_initial_call=True,
 )
 def cb_trigger_rm_delete(n_clicks_list):
+    if not _has_perm("system:role:write"): return no_update, no_update, no_update
     trigger = ctx.triggered_id
     if not trigger or not any(n_clicks_list): return no_update, no_update, no_update
     role_key = trigger["index"]
@@ -312,6 +336,7 @@ def cb_trigger_rm_delete(n_clicks_list):
     prevent_initial_call=True,
 )
 def cb_confirm_rm_delete(confirm_n, cancel_n, role_key):
+    if not _has_perm("system:role:write"): return False, no_update, dbc.Alert("无操作权限", color="danger")
     if ctx.triggered_id == "btn-rm-del-cancel" or not role_key:
         return False, no_update, no_update
     try:
@@ -322,9 +347,6 @@ def cb_confirm_rm_delete(confirm_n, cancel_n, role_key):
     except Exception as e:
         return False, no_update, dbc.Alert(f"删除失败: {e}", color="danger")
 
-# ============================================================
-# 权限分配相关回调（★ 卡片式UI与智能联动）
-# ============================================================
 @callback(
     Output("modal-rm-perms", "is_open"),
     Output("store-rm-active-role", "data"),
@@ -334,6 +356,7 @@ def cb_confirm_rm_delete(confirm_n, cancel_n, role_key):
     prevent_initial_call=True,
 )
 def cb_open_perms(n_clicks_list):
+    if not _has_perm("system:role:perms"): return no_update, no_update, no_update, no_update
     trigger = ctx.triggered_id
     if not trigger or not any(n_clicks_list): return no_update, no_update, no_update, no_update
     role_key = trigger["index"]
@@ -345,14 +368,12 @@ def cb_open_perms(n_clicks_list):
 
     accordion_items = []
     for domain_name, pages in PERMISSION_TREE.items():
-        # 计算当前域的选中计数
         domain_perms = []
         for page_data in pages.values():
             domain_perms.append(page_data["menu"][0])
             domain_perms.extend([b[0] for b in page_data["buttons"]])
         domain_checked = [p for p in domain_perms if p in my_perms]
 
-        # 生成两列网格布局
         cards = []
         for page_name, page_data in pages.items():
             cards.append(dbc.Col(_make_perm_card(role_key, page_name, page_data, my_perms), md=6))
@@ -367,7 +388,6 @@ def cb_open_perms(n_clicks_list):
     return True, role_key, f"正在为角色 [{role_name}] 分配权限", accordion_items
 
 
-# ★ 核心联动逻辑 1：只要勾选了任意按钮，自动打开对应的页面访问开关
 @callback(
     Output({"type": "perm-menu", "index": MATCH, "page": MATCH}, "value", allow_duplicate=True),
     Input({"type": "perm-checklist", "index": MATCH, "page": MATCH}, "value"),
@@ -381,7 +401,6 @@ def auto_check_menu(btn_vals, current_menu_val):
     return no_update
 
 
-# ★ 核心联动逻辑 2：关闭页面访问开关时，自动取消该页面下的所有按钮
 @callback(
     Output({"type": "perm-checklist", "index": MATCH, "page": MATCH}, "value", allow_duplicate=True),
     Input({"type": "perm-menu", "index": MATCH, "page": MATCH}, "value"),
@@ -411,14 +430,12 @@ def cb_batch_select(select_all_n, deselect_all_n, role_key):
         checked_count = total_in_domain if is_select_all else 0
         
         if is_select_all:
-            # 全选：传入包含所有 Key 的字典模拟全部勾选状态
             my_perms = set()
             for p_data in pages.values():
                 my_perms.add(p_data["menu"][0])
                 my_perms.update([b[0] for b in p_data["buttons"]])
             cards = [dbc.Col(_make_perm_card(role_key, p_name, p_data, my_perms), md=6) for p_name, p_data in pages.items()]
         else:
-            # 清空：传入空集合
             cards = [dbc.Col(_make_perm_card(role_key, p_name, p_data, set()), md=6) for p_name, p_data in pages.items()]
 
         accordion_items.append(
@@ -440,17 +457,24 @@ def cb_batch_select(select_all_n, deselect_all_n, role_key):
     prevent_initial_call=True,
 )
 def cb_save_perms(save_n, cancel_n, role_key, menu_values, button_values):
+    if not _has_perm("system:role:perms"): return False, no_update
     if ctx.triggered_id == "btn-rm-perms-cancel" or not role_key: return False, no_update
     
-    selected_perms = []
+    selected_perms = set()
+    
+    # 1. 处理菜单权限：利用扁平列表顺序完全一致的特点
     if menu_values:
-        for val in menu_values:
-            if val: selected_perms.append(val)
+        for i, val in enumerate(menu_values):
+            if val is True and i < len(FLAT_MENU_KEYS):
+                selected_perms.add(FLAT_MENU_KEYS[i])
+                
+    # 2. 处理按钮权限
     if button_values:
         for val_list in button_values:
-            if val_list: selected_perms.extend(val_list)
-            
-    selected_perms = list(set(selected_perms))
+            if val_list: 
+                selected_perms.update(val_list)
+                
+    selected_perms = list(selected_perms)
     
     try:
         with get_driver().session() as s:

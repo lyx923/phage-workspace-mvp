@@ -3,12 +3,21 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.queries import list_programs
 from data_access.mutations import add_program
 from config import get_driver
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/ci/programs", name="开发项目")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 STAGE_OPTIONS = [
     {"label": "发现阶段", "value": "discovery"},
@@ -34,9 +43,6 @@ PROGRAM_TYPE_OPTIONS = [
     {"label": "研究",     "value": "research"},
 ]
 
-# ============================================================
-# ★ 中英文映射字典
-# ============================================================
 STAGE_MAP = {opt["value"]: opt["label"] for opt in STAGE_OPTIONS}
 STATUS_MAP = {
     "active": "🟢 进行中",
@@ -51,7 +57,6 @@ MODALITY_MAP = {
     "platform": "⚙️ 平台技术",
 }
 
-# 表格列定义修改
 COLUMNS = [
     {"field": "id", "headerName": "项目 ID", "width": 180,
      "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
@@ -61,7 +66,6 @@ COLUMNS = [
     {"field": "status_cn", "headerName": "状态", "width": 110},
     {"field": "modality_cn", "headerName": "模态", "width": 150},
     {"field": "pathogens", "headerName": "靶向病原", "flex": 1},
-    # ★ 新增操作列
     {"field": "actions", "headerName": "操作", "width": 110,
      "sortable": False, "filter": False,
      "cellStyle": {"color": "var(--c-primary)", "cursor": "pointer", "fontWeight": "bold", "textAlign": "center"}},
@@ -78,8 +82,9 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-dp-refresh", className="btn-outline-custom"),
+            # 默认隐藏
             html.Button([html.I(className="bi bi-plus-lg me-1"), "新建项目"],
-                        id="btn-dp-new", className="btn-primary-custom"),
+                        id="btn-dp-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -101,7 +106,6 @@ layout = html.Div([
                    style={"height": None, "minHeight": "420px"}),
     ]),
 
-    # 新建项目表单
     dbc.Offcanvas(
         id="dp-offcanvas", title="新建开发项目",
         placement="end", is_open=False, style={"width": "520px"},
@@ -134,7 +138,6 @@ layout = html.Div([
             html.Div(id="dp-form-feedback", className="mt-3"),
         ])]),
 
-    # ★ 新增：修改状态弹窗
     dcc.Store(id="store-active-program"),
     dbc.Modal(
         id="modal-dp-status", is_open=False, centered=True,
@@ -155,10 +158,14 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-dp-new", "style"),
+    Input("url", "pathname")
+)
+def init_dp_btn(_):
+    return {"display": "inline-block"} if _has_perm("DevelopmentProgram:write") else {"display": "none"}
 
-# ============================================================
-# 列表加载与中文化
-# ============================================================
 @callback(
     Output("dp-grid", "rowData"),
     Output("dp-count-label", "children"),
@@ -167,18 +174,16 @@ layout = html.Div([
     Input("dp-search", "value"),
     Input("dp-stage-filter", "value"),
     Input("dp-status-filter", "value"),
-    Input("btn-dp-status-save", "n_clicks"), # 修改状态后刷新
+    Input("btn-dp-status-save", "n_clicks"),
 )
 def cb_load(_, search, stage, status, __):
     try:
         rows = list_programs(keyword=search or "", stage=stage or "", status=status or "")
-        
+        can_write = _has_perm("DevelopmentProgram:write")
         for r in rows:
-            # 展平病原体列表
             if isinstance(r.get("pathogens"), list):
                 r["pathogens"] = ", ".join(r["pathogens"]) if r["pathogens"] else ""
             
-            # 映射中文字段
             st = r.get("stage", "")
             stat = r.get("status", "")
             mod = r.get("modality", "")
@@ -186,15 +191,12 @@ def cb_load(_, search, stage, status, __):
             r["stage_cn"] = STAGE_MAP.get(st, st)
             r["status_cn"] = STATUS_MAP.get(stat, stat)
             r["modality_cn"] = MODALITY_MAP.get(mod, mod)
-            
-            # 注入操作文字
-            r["actions"] = "⚙️ 修改"
+            r["actions"] = "⚙️ 修改" if can_write else "—"
             
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}",
                                           color="danger", className="mb-3")
-
 
 @callback(
     Output("dp-offcanvas", "is_open"),
@@ -203,8 +205,8 @@ def cb_load(_, search, stage, status, __):
     prevent_initial_call=True,
 )
 def cb_offcanvas(new_n, cancel_n):
+    if not _has_perm("DevelopmentProgram:write"): return no_update
     return ctx.triggered_id == "btn-dp-new"
-
 
 @callback(
     Output("dp-form-feedback", "children"),
@@ -220,6 +222,8 @@ def cb_offcanvas(new_n, cancel_n):
     prevent_initial_call=True,
 )
 def cb_save(_, name, org_id, ptype, stage, modality, pathogens):
+    if not _has_perm("DevelopmentProgram:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not name or not (org_id or "").strip():
         return dbc.Alert("项目名称和组织 ID 不能为空", color="danger"), no_update, no_update
     try:
@@ -236,11 +240,6 @@ def cb_save(_, name, org_id, ptype, stage, modality, pathogens):
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-
-# ============================================================
-# ★ 修改项目状态逻辑
-# ============================================================
-# 1. 点击表格操作列，打开弹窗
 @callback(
     Output("store-active-program", "data"),
     Output("modal-dp-status", "is_open"),
@@ -251,6 +250,8 @@ def cb_save(_, name, org_id, ptype, stage, modality, pathogens):
     prevent_initial_call=True,
 )
 def cb_open_status_modal(cell, row_data):
+    if not _has_perm("DevelopmentProgram:write"):
+        return no_update, no_update, no_update, no_update
     if not cell or cell.get("colId") != "actions":
         return no_update, no_update, no_update, no_update
 
@@ -270,8 +271,6 @@ def cb_open_status_modal(cell, row_data):
     
     return prog_id, True, info_ui, current_status
 
-
-# 2. 保存修改
 @callback(
     Output("modal-dp-status", "is_open", allow_duplicate=True),
     Output("btn-dp-refresh", "n_clicks", allow_duplicate=True),
@@ -283,6 +282,8 @@ def cb_open_status_modal(cell, row_data):
     prevent_initial_call=True,
 )
 def cb_save_status(save_n, cancel_n, prog_id, new_status):
+    if not _has_perm("DevelopmentProgram:write"):
+        return False, no_update, dbc.Alert("无操作权限", color="danger")
     trigger = ctx.triggered_id
     if trigger == "btn-dp-status-cancel" or not prog_id:
         return False, no_update, no_update

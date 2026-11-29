@@ -3,12 +3,21 @@ import traceback
 import dash
 from dash import html, dcc, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
+from flask import session
 
 from data_access.audit import audit_danger_op
 from data_access.queries import dataset_counts
 from config import get_driver
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/data-import", name="数据导入")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 DATASETS = [
     {"name": "公开噬菌体基因组库", "node": "Phage",        "source": "NCBI RefSeq"},
@@ -95,13 +104,21 @@ layout = html.Div([
                 html.Div([html.I(className="bi bi-exclamation-triangle me-2"), a["label"]], style={"fontWeight": "600", "fontSize": "13px", "color": "var(--c-danger)", "marginBottom": "4px"}),
                 html.Div(a["desc"], style={"fontSize": "12px", "color": "var(--c-text-secondary)", "maxWidth": "520px"}),
             ], style={"flex": "1"}),
-            html.Button([html.I(className="bi bi-play-fill me-1"), "执行"], id={"type": "danger-btn", "index": a["id"]}, className="btn-danger-custom"),
+            html.Button([html.I(className="bi bi-play-fill me-1"), "执行"], id={"type": "danger-btn", "index": a["id"]}, className="btn-danger-custom", style={"display": "none"}),
         ], style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "16px", "padding": "12px 0", "borderBottom": "1px solid #fca5a5"}) for a in DANGER_ACTIONS],
     ]),
 
     html.Div(id="di-action-result", className="mt-3"),
 ])
 
+# ★ 新增回调：动态显示危险按钮
+@callback(
+    Output({"type": "danger-btn", "index": dash.ALL}, "style"),
+    Input("url", "pathname")
+)
+def init_danger_buttons(_):
+    has_perm = _has_perm("system:import:danger")
+    return [{"display": "inline-block"} if has_perm else {"display": "none"}] * len(DANGER_ACTIONS)
 
 @callback(
     Output("di-datasets", "children"),
@@ -125,6 +142,7 @@ def cb_load_datasets(_, __):
 )
 def cb_danger_btn(n_clicks_list):
     from dash import ctx
+    if not _has_perm("system:import:danger"): return no_update, no_update
     if not any(n_clicks_list) or not ctx.triggered_id:
         return no_update, no_update
     action_id = ctx.triggered_id["index"]
@@ -143,6 +161,7 @@ def cb_danger_btn(n_clicks_list):
     prevent_initial_call=True,
 )
 def cb_execute_danger(n_clicks, action_id):
+    if not _has_perm("system:import:danger"): return no_update, no_update, no_update
     if not n_clicks or not action_id:
         return no_update, no_update, no_update
 
@@ -151,17 +170,11 @@ def cb_execute_danger(n_clicks, action_id):
 
     try:
         if action_id == "danger-clear-all":
-            # 调用后端统一调度函数
             from src.scientific.import_service import initialize_all_data
-            
-            # 使用闭包收集后端打印的进度日志
             def progress(msg):
                 logs.append(msg)
-            
             success, msg = initialize_all_data(get_driver(), progress_callback=progress)
-            
             audit_danger_op(action_id, "全库清空并重新导入")
-            
             color = "success" if success else "danger"
             result_ui = dbc.Alert(msg, color=color, dismissable=True)
 

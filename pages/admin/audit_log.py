@@ -6,14 +6,22 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.queries import list_audit_events
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/audit-log", name="审计日志")
 
 LOCAL_TZ = timezone(timedelta(hours=8))
 
-# 后端受控词表里的 action_type
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 ACTION_TYPE_OPTIONS = [
     {"label": "CREATE",          "value": "CREATE"},
     {"label": "UPDATE",          "value": "UPDATE"},
@@ -93,7 +101,7 @@ layout = html.Div([
                         n_clicks=0),
             html.Button([html.I(className="bi bi-download me-1"), "导出 CSV"],
                         id="btn-al-export", className="btn-outline-custom",
-                        n_clicks=0),
+                        n_clicks=0, style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -123,6 +131,12 @@ layout = html.Div([
     dcc.Download(id="al-download"),
 ])
 
+@callback(
+    Output("btn-al-export", "style"),
+    Input("url", "pathname")
+)
+def init_al_btn(_):
+    return {"display": "inline-block"} if _has_perm("system:audit:export") else {"display": "none"}
 
 @callback(
     Output("al-grid", "rowData"),
@@ -137,13 +151,11 @@ def cb_load(_, search, action, obj):
     try:
         rows = list_audit_events(action_type=action or "",
                                   object_type=obj or "")
-        # 前端过滤 search
         if search:
             kw = search.lower()
             rows = [r for r in rows
                     if kw in str(r.get("object_id", "")).lower()
                     or kw in str(r.get("actor_id", "")).lower()]
-        # 时间格式化
         for r in rows:
             r["timestamp"] = _fmt_ts(r.get("timestamp"))
         return rows, f"共 {len(rows)} 条", None
@@ -151,10 +163,6 @@ def cb_load(_, search, action, obj):
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}",
                                           color="danger", className="mb-3")
 
-
-# ============================================================
-# 导出 CSV
-# ============================================================
 @callback(
     Output("al-download", "data"),
     Input("btn-al-export", "n_clicks"),
@@ -162,12 +170,12 @@ def cb_load(_, search, action, obj):
     prevent_initial_call=True,
 )
 def cb_al_export(n_clicks, rows):
+    if not _has_perm("system:audit:export"): return no_update
     if not n_clicks or not rows:
         return no_update
     try:
         import pandas as pd
         df = pd.DataFrame(rows)
-        # 只导出当前列（顺序一致）
         cols = ["id", "action_type", "object_type", "object_id",
                 "actor_id", "reason", "timestamp"]
         cols = [c for c in cols if c in df.columns]

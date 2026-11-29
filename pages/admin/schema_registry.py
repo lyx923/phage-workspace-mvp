@@ -7,12 +7,19 @@ from config import get_driver
 import os
 import re
 from pathlib import Path
+from flask import session
+
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/schema-registry", name="Schema版本")
 
-# ============================================================
-# 1. 迁移配置项
-# ============================================================
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 MIGRATIONS = [
     {
         "version": "1.0.0",
@@ -52,9 +59,6 @@ def get_applied_versions() -> set:
     except Exception:
         return set()
 
-# ============================================================
-# 2. 页面布局
-# ============================================================
 COLUMNS = [
     {"field": "version", "headerName": "版本", "width": 120, "cellStyle": {"fontWeight": "bold"}},
     {"field": "applied_at", "headerName": "应用时间", "width": 180},
@@ -73,13 +77,13 @@ layout = html.Div([
             html.Div("追踪数据模型迭代历史 · 运行健康检查", className="page-subtitle"),
         ]),
         html.Div(className="page-actions", children=[
-            html.Button([html.I(className="bi bi-cloud-arrow-up me-1"), "执行增量迁移"], id="btn-sr-migrate", className="btn-primary-custom me-2"),
-            html.Button([html.I(className="bi bi-code-square me-1"), "代码一致性检查"], id="btn-sr-code-check", className="btn-outline-custom me-2"),
-            html.Button([html.I(className="bi bi-activity me-1"), "一键全局检查"], id="btn-sr-check-all", className="btn-outline-custom"),
+            html.Button([html.I(className="bi bi-cloud-arrow-up me-1"), "执行增量迁移"], id="btn-sr-migrate", className="btn-primary-custom me-2", style={"display": "none"}),
+            html.Button([html.I(className="bi bi-code-square me-1"), "代码一致性检查"], id="btn-sr-code-check", className="btn-outline-custom me-2", style={"display": "none"}),
+            html.Button([html.I(className="bi bi-activity me-1"), "一键全局检查"], id="btn-sr-check-all", className="btn-outline-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(id="sr-migrate-result", className="mb-3"),
-    html.Div(id="sr-code-check-result", className="mb-3"), # 用于显示代码检查结果
+    html.Div(id="sr-code-check-result", className="mb-3"),
     html.Div(className="surface-card", children=[
         dag.AgGrid(
             id="sr-grid", columnDefs=COLUMNS, rowData=[], 
@@ -98,9 +102,22 @@ layout = html.Div([
     )
 ])
 
-# ============================================================
-# 3. 回调逻辑
-# ============================================================
+# ★ 新增回调：动态显示按钮 (包含了一键全局检查)
+@callback(
+    Output("btn-sr-migrate", "style"),
+    Output("btn-sr-code-check", "style"),
+    Output("btn-sr-check-all", "style"),
+    Input("url", "pathname")
+)
+def init_sr_buttons(_):
+    has_migrate = _has_perm("system:schema_registry:migrate")
+    has_check = _has_perm("system:schema_registry:check")
+    return (
+        {"display": "inline-block"} if has_migrate else {"display": "none"},
+        {"display": "inline-block"} if has_check else {"display": "none"},
+        {"display": "inline-block"} if has_check else {"display": "none"}
+    )
+
 def _fetch_rows():
     with get_driver().session() as s:
         rows = [dict(r) for r in s.run("MATCH (s:SchemaVersion) RETURN s.version AS version, toString(s.applied_at) AS applied_at, s.description AS description, s.reversible AS reversible ORDER BY s.applied_at DESC")]
@@ -119,7 +136,6 @@ def load_schema(_):
     except Exception: 
         return []
 
-# 执行增量迁移
 @callback(
     Output("sr-migrate-result", "children"),
     Output("sr-grid", "rowData", allow_duplicate=True),
@@ -127,6 +143,7 @@ def load_schema(_):
     prevent_initial_call=True,
 )
 def run_migration(n):
+    if not _has_perm("system:schema_registry:migrate"): return dbc.Alert("无操作权限", color="danger"), no_update
     if not n: return no_update, no_update
     driver = get_driver()
     applied_versions = get_applied_versions()
@@ -151,7 +168,6 @@ def run_migration(n):
     except Exception as e:
         return dbc.Alert(f"迁移失败: {str(e)}", color="danger", dismissable=True), no_update
 
-# 单行点击检查
 @callback(
     Output("sr-grid", "rowData", allow_duplicate=True),
     Input("sr-grid", "cellClicked"),
@@ -167,7 +183,6 @@ def check_single_version(cell, row_data):
     _check_version_status(row["version"], row, get_driver())
     return row_data
 
-# 一键全局检查（只查未通过的）
 @callback(
     Output("sr-grid", "rowData", allow_duplicate=True),
     Input("btn-sr-check-all", "n_clicks"),
@@ -175,6 +190,7 @@ def check_single_version(cell, row_data):
     prevent_initial_call=True,
 )
 def check_all_versions(n, row_data):
+    if not _has_perm("system:schema_registry:check"): return no_update
     if not n or not row_data: return no_update
     driver = get_driver()
     for row in row_data:
@@ -182,7 +198,6 @@ def check_all_versions(n, row_data):
             _check_version_status(row["version"], row, driver)
     return row_data
 
-# 内部核心检查函数
 def _check_version_status(ver, row, driver):
     missing = []
     with driver.session() as s:
@@ -208,13 +223,13 @@ def _check_version_status(ver, row, driver):
                 
     row["status"] = f"❌ 异常 ({len(missing)}项缺失)" if missing else "✅ 健康"
 
-# ★ 新增：代码一致性检查（R-11）集成
 @callback(
     Output("sr-code-check-result", "children"),
     Input("btn-sr-code-check", "n_clicks"),
     prevent_initial_call=True,
 )
 def run_code_consistency_check(n):
+    if not _has_perm("system:schema_registry:check"): return dbc.Alert("无操作权限", color="danger")
     if not n: return no_update
 
     ROOT = Path(".").resolve()
@@ -261,7 +276,6 @@ def run_code_consistency_check(n):
         html.Ul(results, style={"listStyle": "none", "paddingLeft": 0, "marginBottom": 0, "fontSize": "13px", "fontFamily": "monospace", "columns": "2"})
     ], color="info", dismissable=True)
 
-# 点击操作列展示迁移详情
 @callback(
     Output("sr-detail-drawer", "is_open"),
     Output("sr-detail-content", "children"),

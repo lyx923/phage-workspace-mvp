@@ -12,8 +12,19 @@ from config import Config
 from src.agents.core import (
     ApprovalDecision, ApprovalType, IntentRouter, IntentType, TaskStatus, get_agent_runtime,
 )
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/ai-assistant", name="AI 助手")
+
+def _current_identity():
+    user = session.get("user") or {}
+    return {"id": user.get("username") or "", "role": user.get("role") or "researcher", "name": user.get("name") or ""}
+
+def _has_perm(perm_key):
+    identity = _current_identity()
+    if not identity["id"]: return False
+    if identity["role"] == "admin": return True
+    return perm_key in get_user_permissions(identity["id"]) or "system:admin:all" in get_user_permissions(identity["id"])
 
 QUICK_PROMPTS = [
     "帮我检查实验批次 BATCH-20261115-013 的数据完整性",
@@ -21,10 +32,6 @@ QUICK_PROMPTS = [
     "生成 PATH-003 的周期情报简报（2026-01-01 至 2026-11-15）",
     "查询所有噬菌体的裂解谱覆盖情况",
 ]
-
-def _current_identity():
-    user = session.get("user") or {}
-    return {"id": user.get("username") or "", "role": user.get("role") or "researcher", "name": user.get("name") or ""}
 
 layout = html.Div(
     id="ai-assistant-page",
@@ -54,13 +61,6 @@ layout = html.Div(
 )
 
 def _ask_llm(prompt: str, enable_thinking: bool = False) -> str:
-    """调用 DeepSeek API（HTTP 直连）。
-
-    根据 Config.DS_MODEL_SUPPORTS_THINKING 自动适配：
-    - 支持 thinking（deepseek-flash 等）：enable_thinking=True 时开启，False 时关闭；
-    - 不支持 thinking（deepseek-chat）：忽略 enable_thinking，不传 thinking，temperature 正常生效。
-    返回最终答案 content；若 content 为空则回退到 reasoning_content。
-    """
     if not Config.DS_API_KEY:
         return "未配置大模型 Key。"
 
@@ -77,7 +77,6 @@ def _ask_llm(prompt: str, enable_thinking: bool = False) -> str:
             payload["thinking"] = {"type": "disabled"}
             payload["temperature"] = 0.0
     else:
-        # deepseek-chat：不支持 thinking
         payload["temperature"] = 0.0
         if enable_thinking:
             print(f"   ⚠️ 模型 {Config.DS_MODEL} 不支持 thinking 参数，enable_thinking 已忽略")
@@ -130,7 +129,6 @@ def cb_send(_, user_input, history):
     try:
         rt = get_agent_runtime()
         
-        # 1. S1 批次完整性
         if result.intent == IntentType.SCI_S1_BATCH_COMPLETENESS:
             batch_id = (result.params.get("experiment_batch_id") or "").strip()
             if not batch_id:
@@ -148,7 +146,6 @@ def cb_send(_, user_input, history):
             task, plan = rt.s1_service.create_task(experiment_batch_id=batch_id, submitted_by=identity["id"], user_role=identity["role"])
             target_label = "批次"
 
-        # 2. S2 证据包草稿
         elif result.intent == IntentType.SCI_S2_EVIDENCE_PACKAGE:
             raw_phage = (result.params.get("phage_id") or "").strip()
             raw_host = (result.params.get("host_strain_id") or "").strip()
@@ -181,7 +178,6 @@ def cb_send(_, user_input, history):
             task, plan = rt.s2_service.create_task(phage_id=real_phage_id, host_strain_id=real_host_id, submitted_by=identity["id"], user_role=identity["role"])
             target_label = "组合"
 
-        # 3. I1 情报简报
         elif result.intent == IntentType.INT_I1_PERIODIC_BRIEF:
             if identity["role"] not in {"analyst", "data_manager", "admin"}:
                 history.append({"role": "assistant", "content": "无权创建情报域任务。"})
@@ -201,7 +197,6 @@ def cb_send(_, user_input, history):
             task, plan = rt.i1_service.create_task(pathogen_id=pathogen_id, date_from=date_from, date_to=date_to, submitted_by=identity["id"], user_role=identity["role"])
             target_label = "病原体"
 
-        # 4. 通用智能问答
         else:
             with rt.driver.session() as s:
                 labels = [r["label"] for r in s.run("CALL db.labels()")]
@@ -277,8 +272,8 @@ def cb_plan_action(approve_n, reject_n, history):
         history.append({"role": "assistant", "content": "已拒绝计划。"})
         return _render_history(history), history, no_update
 
-    if identity["role"] not in {"data_manager", "admin"}:
-        history.append({"role": "assistant", "content": "⚠️ 当前角色无审核权限，请到任务中心处理。"})
+    if not _has_perm("AgentTask:approve"):
+        history.append({"role": "assistant", "content": "⚠️ 当前角色无审核权限 (`AgentTask:approve`)，请到任务中心处理。"})
         return _render_history(history), history, no_update
 
     try:

@@ -4,16 +4,22 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.queries import list_tech_assessments, _run
 from data_access.mutations import add_decision_record
 from config import get_driver
+from auth import get_user_permissions, check_permission
 
 dash.register_page(__name__, path="/ci/tech-assessment", name="技术情报")
 
-# ============================================================
-# 字典
-# ============================================================
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 SUBJECT_TYPE_MAP = {"construct": "🧬 构建体", "strategy": "⚙️ 工程策略", "claim": "📝 技术主张"}
 MATURITY_MAP = {"conceptual": "💡 概念阶段", "in_vitro": "🧪 体外验证", "in_vivo": "🐭 体内验证", "clinical": "🏥 临床阶段"}
 LEVEL_MAP = {"high": "高", "medium": "中", "low": "低", "unknown": "未知"}
@@ -24,9 +30,6 @@ GLOBAL_TYPE_MAP = {
 METRIC_MAP = {"relative_improvement": "相对改善率", "lysis_ratio": "裂解率", "host_count": "宿主数量", "eop": "效率析出 (EOP)", "moi": "感染复数 (MOI)", "clearance_rate": "清除率"}
 CONTEXT_MAP = {"in_vitro": "体外", "animal": "动物", "clinical": "临床", "computational": "计算"}
 
-# ============================================================
-# 表格列定义
-# ============================================================
 COLUMNS = [
     {"field": "id", "headerName": "评估 ID", "width": 180, "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
     {"field": "subject_type_cn", "headerName": "评估对象类型", "width": 130},
@@ -51,7 +54,6 @@ DECISION_TYPE_OPTIONS = [
     {"label": "降低优先级", "value": "deprioritize"},
 ]
 
-
 def _get_strategies():
     try:
         rows = _run("MATCH (es:EngineeringStrategy) RETURN es.strategy_id AS id, es.strategy_type AS type")
@@ -64,7 +66,6 @@ def _get_constructs():
         return [{"label": f"{r['name'] or r['id']}", "value": r['id']} for r in rows]
     except: return []
 
-
 layout = html.Div([
     html.Div(id="ta-error-banner"),
     html.Div(className="page-header", children=[
@@ -74,11 +75,11 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-ta-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-file-earmark-text me-1"), "生成技术简报"], id="btn-ta-brief", className="btn-primary-custom"),
+            # 默认隐藏
+            html.Button([html.I(className="bi bi-file-earmark-text me-1"), "生成技术简报"], id="btn-ta-brief", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     
-    # 标签页
     dbc.Tabs([
         dbc.Tab(label="技术评估 (Technology Assessment)", tab_id="tab-assess", children=[
             html.Div(className="filter-bar mt-3", children=[
@@ -100,7 +101,6 @@ layout = html.Div([
         ])
     ], id="ta-tabs", active_tab="tab-assess"),
 
-    # 生成技术简报抽屉
     dbc.Offcanvas(
         id="ta-brief-drawer", title="生成技术简报", placement="end", is_open=False, style={"width": "600px"},
         children=[
@@ -113,15 +113,14 @@ layout = html.Div([
             html.Hr(),
             html.Div(id="ta-brief-result", style={"fontSize": "13px"}),
             
-            # ★ 新增：转决策按钮
             dcc.Store(id="store-ta-brief-id"),
+            # 默认隐藏
             html.Div(id="ta-brief-action-container", style={"display": "none", "marginTop": "20px"}, children=[
-                html.Button([html.I(className="bi bi-journal-check me-1"), "基于此技术简报发起内部决策"], id="btn-ta-to-decision", className="btn-primary-custom w-100")
+                html.Button([html.I(className="bi bi-journal-check me-1"), "基于此技术简报发起内部决策"], id="btn-ta-to-decision", className="btn-primary-custom w-100", style={"display": "none"})
             ])
         ]
     ),
 
-    # ★ 新增：技术决策弹窗
     dbc.Modal(
         id="modal-ta-decision", is_open=False, centered=True,
         children=[
@@ -140,10 +139,20 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-ta-brief", "style"),
+    Output("btn-ta-to-decision", "style"),
+    Input("url", "pathname")
+)
+def init_ta_buttons(_):
+    has_write = _has_perm("TechnologyAssessment:write")
+    has_dec_write = _has_perm("DecisionRecord:write")
+    return (
+        {"display": "inline-block"} if has_write else {"display": "none"},
+        {"display": "inline-block"} if has_dec_write else {"display": "none"}
+    )
 
-# ============================================================
-# 加载列表
-# ============================================================
 @callback(
     Output("ta-grid", "rowData"),
     Output("ta-count-label", "children"),
@@ -164,7 +173,6 @@ def cb_load(_, search):
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}", color="danger", className="mb-3")
-
 
 @callback(
     Output("claim-grid", "rowData"),
@@ -192,18 +200,14 @@ def cb_load_claims(active_tab, n):
     except Exception: pass
     return data
 
-
-# ============================================================
-# 生成技术简报
-# ============================================================
 @callback(
     Output("ta-brief-drawer", "is_open"),
     Input("btn-ta-brief", "n_clicks"),
     prevent_initial_call=True,
 )
 def toggle_brief_drawer(n):
+    if not _has_perm("TechnologyAssessment:write"): return no_update
     return True
-
 
 @callback(
     Output("ta-brief-result", "children"),
@@ -215,6 +219,8 @@ def toggle_brief_drawer(n):
     prevent_initial_call=True,
 )
 def cb_gen_tech_brief(n, strat_id, construct_id):
+    if not _has_perm("TechnologyAssessment:write"):
+        return dbc.Alert("无操作权限", color="danger"), None, {"display": "none"}
     if not strat_id and not construct_id:
         return dbc.Alert("请至少选择一个策略或构建体", color="warning"), None, {"display": "none"}
 
@@ -241,15 +247,12 @@ def cb_gen_tech_brief(n, strat_id, construct_id):
             html.H6("建议下一步", style={"fontWeight": "600", "marginTop": "16px"}),
             html.Ul([html.Li(f) for f in facts] if facts else [html.Li("暂无建议")]),
         ]
-        # 返回：UI展示，简报ID（存入Store），显示转决策按钮
-        return ui, brief.get("brief_id"), {"display": "block", "marginTop": "20px"}
+        # 如果用户有权限，才展示转决策按钮
+        action_style = {"display": "block", "marginTop": "20px"} if _has_perm("DecisionRecord:write") else {"display": "none"}
+        return ui, brief.get("brief_id"), action_style
     except Exception as e:
         return dbc.Alert(f"生成失败：{e}", color="danger"), None, {"display": "none"}
 
-
-# ============================================================
-# 技术简报转决策
-# ============================================================
 @callback(
     Output("modal-ta-decision", "is_open"),
     Input("btn-ta-to-decision", "n_clicks"),
@@ -257,8 +260,8 @@ def cb_gen_tech_brief(n, strat_id, construct_id):
     prevent_initial_call=True,
 )
 def toggle_ta_dec_modal(open_n, cancel_n):
+    if not _has_perm("DecisionRecord:write"): return no_update
     return ctx.triggered_id == "btn-ta-to-decision"
-
 
 @callback(
     Output("modal-ta-decision", "is_open", allow_duplicate=True),
@@ -271,19 +274,20 @@ def toggle_ta_dec_modal(open_n, cancel_n):
     prevent_initial_call=True,
 )
 def save_ta_decision(n, brief_id, dtype, summary, owner):
+    if not _has_perm("DecisionRecord:write"):
+        return no_update, dbc.Alert("无操作权限", color="danger")
     if not brief_id or not (summary or "").strip():
         return no_update, dbc.Alert("简报ID缺失或摘要为空", color="danger")
 
     try:
-        # 注意：这里的 brief_id 是从技术简报生成的 IntelligenceProduct
         dec_id = add_decision_record(
-            brief_id=brief_id, 
-            decision_type=dtype, 
+            brief_id=brief_id,
+            decision_type=dtype,
             decision_summary=summary.strip(),
-            rationale="基于技术情报简报分析。", 
-            decision_owner=(owner or "VP_RD").strip(), 
-            review_date=None,
+            rationale="基于内部技术简报自动生成",
+            decision_owner=(owner or "VP_RD").strip(),
+            review_date=None
         )
-        return False, dbc.Alert(f"技术决策 {dec_id} 已成功创建！可前往【决策记录】页面查看。", color="success", dismissable=True, duration=4000)
+        return False, dbc.Alert(f"已成功关联并创建决策 {dec_id}", color="success", duration=4000)
     except Exception as e:
-        return False, dbc.Alert(f"保存失败：{e}", color="danger")
+        return no_update, dbc.Alert(f"创建决策失败: {e}", color="danger")

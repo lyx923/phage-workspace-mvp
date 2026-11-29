@@ -7,6 +7,7 @@ import dash_ag_grid as dag
 from data_access.queries import list_host_strains
 from data_access.audit import audit
 from config import get_driver
+from auth import check_permission
 
 dash.register_page(__name__, path="/scientific/host-strain", name="宿主菌株")
 
@@ -36,8 +37,9 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-hs-refresh", className="btn-outline-custom"),
+            # ★ 引入权限判断
             html.Button([html.I(className="bi bi-plus-lg me-1"), "录入菌株"],
-                        id="btn-hs-new", className="btn-primary-custom"),
+                        id="btn-hs-new", className="btn-primary-custom", style={"display": "inline-block" if check_permission("HostStrain", "write") else "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -105,6 +107,7 @@ def cb_load(_, search, species):
 )
 def cb_offcanvas(new_n, cancel_n):
     from dash import ctx
+    if not check_permission("HostStrain", "write"): return no_update
     return ctx.triggered_id == "btn-hs-new"
 
 
@@ -118,10 +121,11 @@ def cb_offcanvas(new_n, cancel_n):
     prevent_initial_call=True,
 )
 def cb_save(_, label, species):
+    if not check_permission("HostStrain", "write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not label or not label.strip():
         return dbc.Alert("菌株标签不能为空", color="danger"), no_update, no_update
     try:
-        # HostStrain 没有专门的 service，直接用后端已有函数
         from src.shared.evidence_source import get_or_create_pathogen
         import uuid
         label = label.strip()

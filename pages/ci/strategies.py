@@ -4,15 +4,21 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.mutations import add_strategy
 from config import get_driver
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/ci/strategies", name="工程策略")
 
-# ============================================================
-# 字典定义
-# ============================================================
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 STRATEGY_TYPE_OPTIONS = [
     {"label": "宿主范围扩展",   "value": "host_range_expansion"},
     {"label": "尾纤维工程",     "value": "tail_fiber_engineering"},
@@ -63,10 +69,6 @@ STATUS_MAP = {
 
 CONSTRUCT_STATUS_MAP = {opt["value"]: opt["label"] for opt in CONSTRUCT_STATUS_OPTIONS}
 
-
-# ============================================================
-# 表格列定义
-# ============================================================
 STRATEGY_COLUMNS = [
     {"field": "id", "headerName": "策略 ID", "width": 160, "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
     {"field": "type_cn", "headerName": "策略类型", "width": 180},
@@ -85,10 +87,6 @@ CONSTRUCT_COLUMNS = [
     {"field": "status_cn", "headerName": "研发状态", "width": 120},
 ]
 
-
-# ============================================================
-# 数据查询函数
-# ============================================================
 def _fetch_strategies(keyword="", stype=""):
     try:
         with get_driver().session() as s:
@@ -105,19 +103,19 @@ def _fetch_strategies(keyword="", stype=""):
             records = list(s.run(query, kw=keyword, stype=stype))
             
         rows = []
+        can_write = _has_perm("EngineeringStrategy:write")
         for r in records:
             d = dict(r)
             st = str(d.get("review_status") or "pending").strip().lower()
             d["type_cn"] = TYPE_MAP.get(d.get("strategy_type", ""), d.get("strategy_type", ""))
             d["maturity_cn"] = MATURITY_MAP.get(d.get("evidence_maturity", ""), d.get("evidence_maturity", ""))
             d["status_cn"] = STATUS_MAP.get(st, st)
-            d["actions"] = "👉 确认审核" if (st == "pending" or not d.get("review_status")) else "已处理"
+            d["actions"] = "👉 确认审核" if (st == "pending" or not d.get("review_status")) and can_write else "—"
             rows.append(d)
         return rows
     except Exception as e:
         print(f"[Strategy Fetch Error] {e}")
         return []
-
 
 def _fetch_constructs():
     try:
@@ -135,14 +133,9 @@ def _fetch_constructs():
         rows = []
         for r in records:
             d = dict(r)
-            # 翻译策略列表
             st_list = [TYPE_MAP.get(st, st) for st in d.get("strat_types", []) if st]
             d["strategies"] = ", ".join(st_list) if st_list else "未关联"
-            
-            # 翻译病原
             d["pathogens"] = ", ".join([p for p in d.get("pathogens", []) if p]) or "未指定"
-            
-            # 翻译状态
             st = d.get("status", "")
             d["status_cn"] = CONSTRUCT_STATUS_MAP.get(st, st)
             rows.append(d)
@@ -151,19 +144,12 @@ def _fetch_constructs():
         print(f"[Construct Fetch Error] {e}")
         return []
 
-
 def _get_strategy_options():
-    """用于新建构建体时选择关联策略"""
     try:
         rows = _fetch_strategies()
         return [{"label": r["type_cn"], "value": r["id"]} for r in rows]
-    except:
-        return []
+    except: return []
 
-
-# ============================================================
-# 页面布局 (Tabs)
-# ============================================================
 layout = html.Div([
     html.Div(id="st-error-banner"),
     html.Div(className="page-header", children=[
@@ -177,14 +163,13 @@ layout = html.Div([
         ]),
     ]),
 
-    # 标签页
     dbc.Tabs([
-        # Tab 1: 工程策略
         dbc.Tab(label="工程策略 (Strategies)", tab_id="tab-strategy", children=[
             html.Div(className="filter-bar mt-3", children=[
                 dcc.Input(id="st-search", type="text", debounce=True, value="", placeholder="搜索策略类型或描述…", className="filter-search"),
                 dcc.Dropdown(id="st-type-filter", options=[{"label": "全部类型", "value": ""}] + STRATEGY_TYPE_OPTIONS, value="", clearable=False, style={"width": "200px"}),
-                html.Button([html.I(className="bi bi-plus-lg me-1"), "新建策略"], id="btn-st-new", className="btn-primary-custom ms-3"),
+                # 默认隐藏
+                html.Button([html.I(className="bi bi-plus-lg me-1"), "新建策略"], id="btn-st-new", className="btn-primary-custom ms-3", style={"display": "none"}),
                 html.Div(id="st-count-label", style={"marginLeft": "auto", "fontSize": "12px", "color": "var(--c-text-muted)"}),
             ]),
             html.Div(className="surface-card", children=[
@@ -194,11 +179,11 @@ layout = html.Div([
             ]),
         ]),
         
-        # Tab 2: 构建体
         dbc.Tab(label="工程化构建体 (Constructs)", tab_id="tab-construct", children=[
             html.Div(className="filter-bar mt-3", children=[
                 html.Div("已入库的具体工程噬菌体设计方案", style={"fontSize": "13px", "color": "var(--c-text-secondary)", "display": "flex", "alignItems": "center"}),
-                html.Button([html.I(className="bi bi-plus-lg me-1"), "新建构建体"], id="btn-c-new", className="btn-primary-custom ms-auto"),
+                # 默认隐藏
+                html.Button([html.I(className="bi bi-plus-lg me-1"), "新建构建体"], id="btn-c-new", className="btn-primary-custom ms-auto", style={"display": "none"}),
             ]),
             html.Div(className="surface-card", children=[
                 dag.AgGrid(id="c-grid", columnDefs=CONSTRUCT_COLUMNS, rowData=[],
@@ -208,9 +193,6 @@ layout = html.Div([
         ])
     ], id="st-tabs", active_tab="tab-strategy"),
 
-    # ========================================
-    # 抽屉 1：新建策略
-    # ========================================
     dbc.Offcanvas(
         id="st-offcanvas", title="新建工程策略", placement="end", is_open=False, style={"width": "480px"},
         children=[dbc.Form([
@@ -224,9 +206,6 @@ layout = html.Div([
             html.Div(id="st-form-feedback", className="mt-3"),
         ])]),
 
-    # ========================================
-    # 抽屉 2：新建构建体
-    # ========================================
     dbc.Offcanvas(
         id="c-offcanvas", title="新建工程化构建体", placement="end", is_open=False, style={"width": "500px"},
         children=[dbc.Form([
@@ -241,7 +220,6 @@ layout = html.Div([
             html.Div(id="c-form-feedback", className="mt-3"),
         ])]),
 
-    # 审核策略弹窗
     dcc.Store(id="store-st-active"),
     dbc.Modal(
         id="modal-st-review", is_open=False, centered=True,
@@ -257,10 +235,19 @@ layout = html.Div([
     )
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-st-new", "style"),
+    Output("btn-c-new", "style"),
+    Input("url", "pathname")
+)
+def init_st_buttons(_):
+    has_write = _has_perm("EngineeringStrategy:write")
+    return (
+        {"display": "inline-block"} if has_write else {"display": "none"},
+        {"display": "inline-block"} if has_write else {"display": "none"}
+    )
 
-# ============================================================
-# 回调函数
-# ============================================================
 @callback(
     Output("st-grid", "rowData"),
     Output("st-count-label", "children"),
@@ -279,7 +266,6 @@ def cb_load(_, search, stype, __):
     except Exception as e:
         return [], "加载失败", [], dbc.Alert(f"Neo4j 连接失败：{e}", color="danger", className="mb-3")
 
-
 @callback(
     Output("st-offcanvas", "is_open"),
     Input("btn-st-new", "n_clicks"),
@@ -287,8 +273,8 @@ def cb_load(_, search, stype, __):
     prevent_initial_call=True,
 )
 def cb_st_offcanvas(new_n, cancel_n):
+    if not _has_perm("EngineeringStrategy:write"): return no_update
     return ctx.triggered_id == "btn-st-new"
-
 
 @callback(
     Output("c-offcanvas", "is_open"),
@@ -298,11 +284,10 @@ def cb_st_offcanvas(new_n, cancel_n):
     prevent_initial_call=True,
 )
 def cb_c_offcanvas(new_n, cancel_n):
+    if not _has_perm("EngineeringStrategy:write"): return no_update, no_update
     if ctx.triggered_id == "btn-c-new":
-        # 每次打开时刷新一下下拉选项
         return True, _get_strategy_options()
     return False, no_update
-
 
 @callback(
     Output("st-form-feedback", "children"),
@@ -315,6 +300,8 @@ def cb_c_offcanvas(new_n, cancel_n):
     prevent_initial_call=True,
 )
 def cb_save_strategy(_, stype, maturity, desc):
+    if not _has_perm("EngineeringStrategy:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not stype:
         return dbc.Alert("策略类型不能为空", color="danger"), no_update, no_update
     try:
@@ -323,8 +310,6 @@ def cb_save_strategy(_, stype, maturity, desc):
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-
-# ★ 保存新构建体逻辑
 @callback(
     Output("c-form-feedback", "children"),
     Output("c-offcanvas", "is_open", allow_duplicate=True),
@@ -337,12 +322,13 @@ def cb_save_strategy(_, stype, maturity, desc):
     prevent_initial_call=True,
 )
 def cb_save_construct(_, name, strategies, pathogens, status):
+    if not _has_perm("EngineeringStrategy:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not name or not strategies:
         return dbc.Alert("名称和实现策略不能为空", color="danger"), no_update, no_update
     try:
         cid = f"ENG:CONST:{uuid.uuid4().hex[:8].upper()}"
         with get_driver().session() as s:
-            # 1. 创建构建体节点
             s.run("""
                 CREATE (ec:EngineeredPhageConstruct {
                     construct_id: $cid, public_name: $name,
@@ -350,16 +336,12 @@ def cb_save_construct(_, name, strategies, pathogens, status):
                     created_at: datetime(), updated_at: datetime()
                 })
             """, cid=cid, name=name, status=status)
-            
-            # 2. 关联策略
             s.run("""
                 MATCH (ec:EngineeredPhageConstruct {construct_id: $cid})
                 UNWIND $sids AS sid
                 MATCH (es:EngineeringStrategy {strategy_id: sid})
                 MERGE (ec)-[:IMPLEMENTS]->(es)
             """, cid=cid, sids=strategies)
-            
-            # 3. 关联病原
             if pathogens:
                 for p in pathogens.split(","):
                     p = p.strip()
@@ -375,8 +357,6 @@ def cb_save_construct(_, name, strategies, pathogens, status):
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-
-# 策略审核：打开弹窗
 @callback(
     Output("store-st-active", "data"),
     Output("modal-st-review", "is_open"),
@@ -386,6 +366,7 @@ def cb_save_construct(_, name, strategies, pathogens, status):
     prevent_initial_call=True,
 )
 def cb_open_review(cell, row_data):
+    if not _has_perm("EngineeringStrategy:write"): return no_update, no_update, no_update
     if not cell or cell.get("colId") != "actions":
         return no_update, no_update, no_update
     rowIndex = cell.get("rowIndex")
@@ -398,8 +379,6 @@ def cb_open_review(cell, row_data):
     body = f"确认策略 [{row.get('type_cn')}] 的归类是否正确？\n描述：{row.get('description') or '无'}"
     return sid, True, body
 
-
-# 策略审核：执行审核
 @callback(
     Output("modal-st-review", "is_open", allow_duplicate=True),
     Output("btn-st-refresh", "n_clicks", allow_duplicate=True),
@@ -411,6 +390,8 @@ def cb_open_review(cell, row_data):
     prevent_initial_call=True,
 )
 def cb_do_review(approve_n, reject_n, cancel_n, sid):
+    if not _has_perm("EngineeringStrategy:write"):
+        return False, no_update, dbc.Alert("无操作权限", color="danger")
     trigger = ctx.triggered_id
     if trigger == "btn-st-modal-cancel" or not sid:
         return False, no_update, no_update

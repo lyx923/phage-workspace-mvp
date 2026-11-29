@@ -3,11 +3,19 @@ import dash
 from dash import html, dcc, Input, Output, callback, no_update
 import dash_bootstrap_components as dbc
 import dash_ag_grid as dag
+from flask import session
 
 from data_access.queries import list_ontology_modules
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/ontology-module", name="Ontology")
 
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 PRESET_MODULES = [
     {"id": "OM-FOUNDATION-001", "module_name": "Foundation 基础模块",
@@ -34,7 +42,6 @@ PRESET_MODULES = [
      "owner_team": "Product", "node_types": []},
 ]
 
-
 COLUMNS = [
     {"field": "module_name", "headerName": "模块名", "flex": 1},
     {"field": "version",     "headerName": "版本",   "width": 100},
@@ -43,7 +50,6 @@ COLUMNS = [
     {"field": "id",          "headerName": "模块 ID", "width": 200,
      "cellStyle": {"fontFamily": "monospace", "fontSize": "11px"}},
 ]
-
 
 layout = html.Div([
     html.Div(id="om-error-banner"),
@@ -61,7 +67,7 @@ layout = html.Div([
             html.Button([html.I(className="bi bi-cloud-upload me-1"),
                          "同步预置模块"],
                         id="btn-om-sync",
-                        className="btn-primary-custom", n_clicks=0),
+                        className="btn-primary-custom", n_clicks=0, style={"display": "none"}),
         ]),
     ]),
 
@@ -78,6 +84,13 @@ layout = html.Div([
     ]),
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-om-sync", "style"),
+    Input("url", "pathname")
+)
+def init_om_btn(_):
+    return {"display": "inline-block"} if _has_perm("system:ontology:sync") else {"display": "none"}
 
 @callback(
     Output("om-grid", "rowData"),
@@ -93,7 +106,6 @@ def cb_load(_, __):
         return [], dbc.Alert(f"Neo4j 连接失败：{e}",
                               color="danger", className="mb-3")
 
-
 @callback(
     Output("om-sync-result", "children"),
     Output("btn-om-refresh", "n_clicks", allow_duplicate=True),
@@ -101,6 +113,8 @@ def cb_load(_, __):
     prevent_initial_call=True,
 )
 def cb_om_sync(_):
+    if not _has_perm("system:ontology:sync"):
+        return dbc.Alert("无操作权限", color="danger"), no_update
     from datetime import datetime
     ts = datetime.now().isoformat()
     synced = []

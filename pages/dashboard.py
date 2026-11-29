@@ -11,6 +11,7 @@ from dash import (
 )
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
+from flask import session
 
 from components.kpi_card import kpi_card
 from data_access.queries import (
@@ -20,6 +21,7 @@ from data_access.queries import (
     learning_engine_status,
     _run,
 )
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/", name="主控台")
 
@@ -28,6 +30,13 @@ PAGE_SIZE = 20
 _ISO_PATTERN = re.compile(
     r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"
 )
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username"))
+    return perm_key in perms or "system:admin:all" in perms
 
 def _safe_ts(v):
     if v is None: return ""
@@ -63,9 +72,6 @@ def _render_audit_row(a):
         html.Span(_safe_ts(a.get("timestamp")), style={"fontSize": "12px", "color": "var(--c-text-muted)", "fontFamily": "monospace", "whiteSpace": "nowrap", "marginLeft": "12px"}),
     ], className="audit-row")
 
-# ============================================================
-# 图表构建
-# ============================================================
 def _build_trend_chart(days, vals):
     fig = go.Figure()
     if not days:
@@ -127,7 +133,6 @@ def _build_biofilm_bar(rows):
     fig = go.Figure()
     if not rows: return fig
     
-    # ★ 修改：把处理类型（control_type）也拼接到 Y 轴标签中
     CTYPE_MAP = {
         "engineered_phage": "🧬 工程化",
         "wild_type_phage": "🦠 野生型",
@@ -154,9 +159,6 @@ def _build_biofilm_bar(rows):
     )
     return fig
 
-# ============================================================
-# Learning Engine 横幅
-# ============================================================
 def _le_badge(state, label, count=None):
     icon_map = {"verified": "bi bi-check-circle-fill", "progress": "bi bi-arrow-repeat", "pending":  "bi bi-hourglass-split"}
     cls_map = {"verified": "le-link-item le-verified", "progress": "le-link-item le-progress", "pending":  "le-link-item le-pending"}
@@ -181,32 +183,20 @@ def _build_le_banner(le):
         html.A("查看详情 →", href="/knowledge-graph", style={"fontSize": "12px", "color": "var(--c-primary)", "fontWeight": "600", "textDecoration": "none"}),
     ]
 
-# ============================================================
-# 布局
-# ============================================================
 layout = html.Div([
-    # 页头
     html.Div(className="page-header", children=[
         html.Div([html.Div("主控台", className="page-title"), html.Div("平台资产 · 情报闭环 · 实验验证", className="page-subtitle")]),
-        html.Div(className="page-actions", children=[
-            html.A([html.I(className="bi bi-plus-lg me-1"), "新增噬菌体"], href="/scientific/phage-library", className="btn-primary-custom"),
-            html.A([html.I(className="bi bi-folder-plus me-1"), "新建证据包"], href="/scientific/evidence-packages", className="btn-outline-custom"),
-        ]),
+        html.Div(className="page-actions", id="dash-header-actions"),
     ]),
 
-    # 1. 资产 KPI
     html.Div(id="dash-kpi-row", className="mb-4"),
-
-    # 2. Learning Engine 状态
     html.Div(id="dash-le-banner", className="le-banner mb-4"),
 
-    # 3. 实验进度概览
     html.Div(className="surface-card mb-4", children=[
         html.Div([html.I(className="bi bi-bar-chart-steps me-2"), "实验进度概览"], className="surface-card-header"),
         html.Div(id="dash-exp-progress", className="surface-card-body"),
     ]),
 
-    # 4. 近期活动 + 快捷操作
     dbc.Row(className="g-3 mb-4", children=[
         dbc.Col(md=7, children=[
             html.Div(className="surface-card", children=[
@@ -217,14 +207,7 @@ layout = html.Div([
         dbc.Col(md=5, children=[
             html.Div(className="surface-card mb-3", children=[
                 html.Div([html.I(className="bi bi-lightning-charge me-2"), "快速操作"], className="surface-card-header"),
-                html.Div(className="surface-card-body", children=[
-                    dbc.Row(className="g-2", children=[
-                        dbc.Col(html.A([html.I(className="bi bi-plus-circle me-2"), "录入噬菌体"], href="/scientific/phage-library", className="btn-primary-custom w-100 justify-content-center"), md=6),
-                        dbc.Col(html.A([html.I(className="bi bi-eyedropper me-2"), "记录实验"], href="/scientific/lysis-assay", className="btn-outline-custom w-100 justify-content-center"), md=6),
-                        dbc.Col(html.A([html.I(className="bi bi-fingerprint me-2"), "录入酶基因"], href="/scientific/enzyme-gene", className="btn-outline-custom w-100 justify-content-center"), md=6),
-                        dbc.Col(html.A([html.I(className="bi bi-bounding-box me-2"), "生物膜实验"], href="/scientific/biofilm-assay", className="btn-outline-custom w-100 justify-content-center"), md=6),
-                    ]),
-                ]),
+                html.Div(className="surface-card-body", id="dash-quick-actions", children=[]),
             ]),
             html.Div(className="surface-card", children=[
                 html.Div([html.I(className="bi bi-stars me-2"), "AI 快速查询"], className="surface-card-header"),
@@ -240,30 +223,25 @@ layout = html.Div([
         ]),
     ]),
 
-    # 5. 统计图（四宫格）
     dbc.Row(className="g-3 mb-4", children=[
-        # 左上：EOP 对比
         dbc.Col(md=6, children=[
             html.Div(className="surface-card", children=[
                 html.Div([html.I(className="bi bi-bar-chart me-2"), "EOP 感染能力对比 (编辑型 vs 野生型)"], className="surface-card-header"),
                 html.Div(dcc.Graph(id="dash-eop-chart", config={"displayModeBar": False}), className="surface-card-body", style={"padding": "12px"}),
             ]),
         ]),
-        # 右上：OD 溶菌曲线
         dbc.Col(md=6, children=[
             html.Div(className="surface-card", children=[
                 html.Div([html.I(className="bi bi-graph-up me-2"), "溶菌曲线对比 (OD600)"], className="surface-card-header"),
                 html.Div(dcc.Graph(id="dash-od-chart", config={"displayModeBar": False}), className="surface-card-body", style={"padding": "12px"}),
             ]),
         ]),
-        # 左下：生物膜排行
         dbc.Col(md=6, children=[
             html.Div(className="surface-card", children=[
                 html.Div([html.I(className="bi bi-bounding-box me-2"), "生物膜消除率排行 Top 10"], className="surface-card-header"),
                 html.Div(dcc.Graph(id="dash-biofilm-chart", config={"displayModeBar": False}), className="surface-card-body", style={"padding": "12px"}),
             ]),
         ]),
-        # 右下：趋势
         dbc.Col(md=6, children=[
             html.Div(className="surface-card", children=[
                 html.Div([html.I(className="bi bi-graph-up-arrow me-2"), "噬菌体录入趋势（7日）"], className="surface-card-header"),
@@ -272,17 +250,36 @@ layout = html.Div([
         ]),
     ]),
 
-    # 隐藏控件
     html.Button(id="btn-audit-load-more", n_clicks=0, style={"display": "none"}),
     dcc.Store(id="audit-page", data=1),
     dcc.Store(id="audit-scroll-hook", data=0),
     dcc.Interval(id="interval-dashboard", interval=7_200_000, n_intervals=0),
 ])
 
+@callback(
+    Output("dash-header-actions", "children"),
+    Output("dash-quick-actions", "children"),
+    Input("interval-dashboard", "n_intervals"),
+)
+def render_dash_actions(_):
+    header_btns = []
+    if _has_perm("Phage:write"):
+        header_btns.append(html.A([html.I(className="bi bi-plus-lg me-1"), "新增噬菌体"], href="/scientific/phage-library", className="btn-primary-custom"))
+    if _has_perm("EvidencePackage:create"):
+        header_btns.append(html.A([html.I(className="bi bi-folder-plus me-1"), "新建证据包"], href="/scientific/evidence-packages", className="btn-outline-custom"))
 
-# ============================================================
-# 主回调
-# ============================================================
+    quick_btns = []
+    if _has_perm("Phage:write"):
+        quick_btns.append(dbc.Col(html.A([html.I(className="bi bi-plus-circle me-2"), "录入噬菌体"], href="/scientific/phage-library", className="btn-primary-custom w-100 justify-content-center"), md=6))
+    if _has_perm("LysisAssay:write"):
+        quick_btns.append(dbc.Col(html.A([html.I(className="bi bi-eyedropper me-2"), "记录实验"], href="/scientific/lysis-assay", className="btn-outline-custom w-100 justify-content-center"), md=6))
+    if _has_perm("EnzymeGene:write"):
+        quick_btns.append(dbc.Col(html.A([html.I(className="bi bi-fingerprint me-2"), "录入酶基因"], href="/scientific/enzyme-gene", className="btn-outline-custom w-100 justify-content-center"), md=6))
+    if _has_perm("BiofilmAssay:write"):
+        quick_btns.append(dbc.Col(html.A([html.I(className="bi bi-bounding-box me-2"), "生物膜实验"], href="/scientific/biofilm-assay", className="btn-outline-custom w-100 justify-content-center"), md=6))
+
+    return header_btns, dbc.Row(className="g-2", children=quick_btns) if quick_btns else html.Div("无可用快捷操作", style={"color": "var(--c-text-muted)", "fontSize": "13px"})
+
 @callback(
     Output("dash-kpi-row", "children"),
     Output("dash-exp-progress", "children"),
@@ -348,7 +345,6 @@ def cb_refresh(_, __):
         eop_fig, od_fig = go.Figure(), go.Figure()
 
     try:
-        # ★ 修改：查询中加入了 b.control_type AS control_type
         bio_rows = _run("""
             MATCH (b:BiofilmAssay)
             WHERE b.biofilm_reduction_pct IS NOT NULL
@@ -375,9 +371,6 @@ def cb_refresh(_, __):
 
     return kpis, progress_ui, eop_fig, od_fig, bio_fig, trend_fig, le_banner
 
-# ============================================================
-# 活动流回调
-# ============================================================
 @callback(
     Output("dash-recent-audits", "children"),
     Output("audit-page", "data"),

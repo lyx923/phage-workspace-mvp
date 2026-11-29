@@ -8,8 +8,16 @@ from datetime import datetime
 from flask import session
 from config import get_driver
 from data_access.audit import audit
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/scientific/enzyme-gene", name="酶基因库")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 ENZYME_CLASS_OPTIONS = [
     {"label": "裂解酶 (lyase)", "value": "lyase"},
@@ -51,7 +59,8 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-eg-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "录入酶基因"], id="btn-eg-new", className="btn-primary-custom"),
+            # 默认隐藏
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "录入酶基因"], id="btn-eg-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
@@ -66,7 +75,6 @@ layout = html.Div([
         ),
     ]),
 
-    # 新建 / 编辑 复用抽屉
     dcc.Store(id="store-eg-edit-id"),
     dbc.Offcanvas(
         id="eg-offcanvas", title="录入酶基因", placement="end", is_open=False, style={"width": "500px"},
@@ -81,7 +89,6 @@ layout = html.Div([
             dbc.Row([dbc.Label("比活性(U/mg)", width=4), dbc.Col(dbc.Input(id="eg-form-activity", type="number", step="0.01"), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("测定日期", width=4), dbc.Col(dbc.Input(id="eg-form-date", type="date"), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("所属批次 *", width=4), dbc.Col(dcc.Dropdown(id="eg-form-batch", options=[], placeholder="选择批次"), width=8)], className="mb-4"),
-            # 抽屉底部的操作按钮区
             html.Div([
                 html.Button("取消", id="btn-eg-cancel", className="btn-outline-custom me-2"),
                 html.Button([html.I(className="bi bi-check2 me-1"), "保存修改"], id="btn-eg-save", className="btn-primary-custom"),
@@ -90,7 +97,6 @@ layout = html.Div([
             html.Div(id="eg-form-feedback", className="mt-3"),
         ])]),
 
-    # 删除确认弹窗
     dcc.Store(id="store-eg-delete-id"),
     dbc.Modal(
         id="modal-eg-delete", is_open=False, centered=True,
@@ -105,7 +111,14 @@ layout = html.Div([
     )
 ])
 
-# 处理打开抽屉逻辑：支持新建和编辑
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-eg-new", "style"),
+    Input("url", "pathname")
+)
+def init_eg_btn(_):
+    return {"display": "inline-block"} if _has_perm("EnzymeGene:write") else {"display": "none"}
+
 @callback(
     Output("eg-offcanvas", "is_open"),
     Output("eg-offcanvas", "title"),
@@ -113,7 +126,6 @@ layout = html.Div([
     Output("eg-form-date", "value"),
     Output("store-eg-edit-id", "data"),
     Output("btn-eg-delete", "style"),
-    # 表单字段回填
     Output("eg-form-name", "value"),
     Output("eg-form-symbol", "value"),
     Output("eg-form-class", "value"),
@@ -133,6 +145,9 @@ def toggle_eg_offcanvas(new_n, cancel_n, cell, data):
     trigger = ctx.triggered_id
     if trigger == "btn-eg-cancel":
         return False, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+
+    if not _has_perm("EnzymeGene:write"):
+        return [no_update] * 15
 
     latest_batches = _get_batch_options()
 
@@ -155,7 +170,7 @@ def toggle_eg_offcanvas(new_n, cancel_n, cell, data):
                     row.get("expression_vector", ""), row.get("purification_method", ""),
                     row.get("specific_activity"), row.get("batch_id"))
 
-    return False, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+    return [no_update] * 15
 
 @callback(
     Output("eg-grid", "rowData"),
@@ -183,12 +198,13 @@ def load_enzymes(_, search, __, ___):
             """
             rows = [dict(r) for r in s.run(q, kw=search or "")]
             
+            can_write = _has_perm("EnzymeGene:write")
             for r in rows:
                 ecls = str(r.get("enzyme_class") or "").strip()
                 st = str(r.get("status") or "").strip()
                 r["class_cn"] = CLASS_MAP.get(ecls, ecls)
                 r["status_cn"] = STATUS_MAP.get(st, st)
-                r["actions"] = "⚙️ 编辑 / 删除"
+                r["actions"] = "⚙️ 编辑 / 删除" if can_write else "—"
                 
             return rows, f"共 {len(rows)} 条"
     except Exception as e:
@@ -213,6 +229,8 @@ def load_enzymes(_, search, __, ___):
     prevent_initial_call=True,
 )
 def save_enzyme(_, edit_id, name, symbol, eclass, target, source, vector, purification, activity, date, batch_id):
+    if not _has_perm("EnzymeGene:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not name or not symbol or not batch_id:
         return dbc.Alert("酶名称、基因符号和批次为必填项", color="danger"), no_update, no_update
     try:
@@ -221,7 +239,6 @@ def save_enzyme(_, edit_id, name, symbol, eclass, target, source, vector, purifi
         
         with get_driver().session() as s:
             if edit_id:
-                # 更新
                 s.run("""
                     MATCH (e:EnzymeGene {id: $id})
                     SET e.name = $name, e.gene_symbol = $symbol, e.enzyme_class = $eclass,
@@ -241,7 +258,6 @@ def save_enzyme(_, edit_id, name, symbol, eclass, target, source, vector, purifi
                 audit("UPDATE", "EnzymeGene", edit_id, reason=f"更新酶基因: {name}")
                 msg = f"已成功更新酶基因 {edit_id}"
             else:
-                # 新建（★ v0.8 修复：先 MATCH 批次，再 CREATE 节点，防止孤儿节点）
                 eg_id = f"EG-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:3].upper()}"
                 s.run("""
                     MATCH (b:ExperimentBatch {id: $batch_id})
@@ -263,7 +279,6 @@ def save_enzyme(_, edit_id, name, symbol, eclass, target, source, vector, purifi
     except Exception as e:
         return dbc.Alert(f"保存失败：{e}", color="danger"), no_update, no_update
 
-# 删除逻辑：点击删除按钮 -> 弹出确认框
 @callback(
     Output("modal-eg-delete", "is_open"),
     Output("store-eg-delete-id", "data"),
@@ -272,11 +287,11 @@ def save_enzyme(_, edit_id, name, symbol, eclass, target, source, vector, purifi
     prevent_initial_call=True,
 )
 def trigger_delete(n, edit_id):
+    if not _has_perm("EnzymeGene:write"): return no_update, no_update
     if not n or not edit_id:
         return no_update, no_update
     return True, edit_id
 
-# 确认删除 -> 执行删除并关闭所有
 @callback(
     Output("modal-eg-delete", "is_open", allow_duplicate=True),
     Output("eg-offcanvas", "is_open", allow_duplicate=True),
@@ -288,6 +303,7 @@ def trigger_delete(n, edit_id):
     prevent_initial_call=True,
 )
 def confirm_delete(confirm_n, cancel_n, delete_id):
+    if not _has_perm("EnzymeGene:write"): return False, no_update, no_update, dbc.Alert("无操作权限", color="danger")
     trigger = ctx.triggered_id
     if trigger == "btn-eg-del-cancel" or not delete_id:
         return False, no_update, no_update, no_update

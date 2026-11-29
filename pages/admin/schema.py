@@ -2,12 +2,20 @@
 import dash
 from dash import html, dcc, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
+from flask import session
 
 from data_access.queries import list_constraints
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/admin/schema", name="Schema 管理")
 
-# ★ v0.7 更新：加入新增节点的约束检查
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
+
 EXPECTED = [
     ("Organization",          "organization_id", "Foundation"),
     ("Pathogen",              "pathogen_id",     "Foundation"),
@@ -15,15 +23,15 @@ EXPECTED = [
     ("Review",                "review_id",       "Foundation"),
     ("AuditEvent",            "audit_id",        "Foundation"),
     ("OntologyModule",        "module_id",       "Foundation"),
-    ("ExperimentBatch",       "id",              "Foundation"), # v0.7
+    ("ExperimentBatch",       "id",              "Foundation"),
     ("Phage",                 "phage_id",        "Scientific"),
     ("HostStrain",            "host_strain_id",  "Scientific"),
     ("LysisAssay",            "assay_id",        "Scientific"),
     ("ClinicalCase",          "case_id",         "Scientific"),
     ("ScientificEvidencePackage", "package_id",  "Scientific"),
     ("KnowledgeReuseEvent",   "reuse_event_id",  "Scientific"),
-    ("EnzymeGene",            "id",              "Scientific"), # v0.7
-    ("BiofilmAssay",          "id",              "Scientific"), # v0.7
+    ("EnzymeGene",            "id",              "Scientific"),
+    ("BiofilmAssay",          "id",              "Scientific"),
     ("DevelopmentProgram",    "program_id",      "CI"),
     ("IntelligenceEvent",     "event_id",        "CI"),
     ("EngineeringStrategy",   "strategy_id",     "CI"),
@@ -62,7 +70,6 @@ layout = html.Div([
         html.Div(id="sc-table", className="surface-card-body"),
     ]),
 
-    # 危险区：重新初始化
     html.Div(style={"border": "1px solid #fca5a5",
                     "borderRadius": "10px",
                     "background": "#fff8f8",
@@ -84,14 +91,21 @@ layout = html.Div([
             id="btn-schema-reinit",
             className="btn-danger-custom",
             n_clicks=0,
+            style={"display": "none"}
         ),
     ]),
 
     html.Div(id="schema-reinit-result", className="mt-3"),
 ])
 
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-schema-reinit", "style"),
+    Input("url", "pathname")
+)
+def init_schema_btn(_):
+    return {"display": "inline-block"} if _has_perm("system:schema:reinit") else {"display": "none"}
 
-# ─── 读取约束 ───
 @callback(
     Output("sc-kpi-row", "children"),
     Output("sc-table", "children"),
@@ -163,8 +177,6 @@ def cb_load(_, __):
 
     return kpis, table
 
-
-# ─── 触发 → 写 confirm payload ───
 @callback(
     Output("store-confirm-payload", "data", allow_duplicate=True),
     Output("store-schema-pending", "data"),
@@ -172,7 +184,7 @@ def cb_load(_, __):
     prevent_initial_call=True,
 )
 def cb_schema_trigger(n_clicks):
-    # ★ 修复：如果没有点击次数，直接返回
+    if not _has_perm("system:schema:reinit"): return no_update, no_update
     if not n_clicks:
         return no_update, no_update
 
@@ -182,8 +194,6 @@ def cb_schema_trigger(n_clicks):
                 "执行期间数据库短暂锁定。",
     }, True)
 
-
-# ─── 确认后执行 ───
 @callback(
     Output("schema-reinit-result", "children"),
     Output("store-schema-pending", "data", allow_duplicate=True),
@@ -192,7 +202,7 @@ def cb_schema_trigger(n_clicks):
     prevent_initial_call=True,
 )
 def cb_schema_execute(n_clicks, pending):
-    # ★ 修复：如果没有点击次数，直接返回
+    if not _has_perm("system:schema:reinit"): return no_update, no_update
     if not n_clicks:
         return no_update, no_update
     if not pending:

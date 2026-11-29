@@ -8,8 +8,16 @@ from datetime import datetime
 from flask import session
 from config import get_driver
 from data_access.audit import audit
+from auth import get_user_permissions
 
 dash.register_page(__name__, path="/scientific/biofilm-assay", name="生物膜实验")
+
+def _has_perm(perm_key):
+    user = session.get("user") or {}
+    if not user: return False
+    if user.get("role") == "admin": return True
+    perms = get_user_permissions(user.get("username", ""))
+    return perm_key in perms or "system:admin:all" in perms
 
 CONTROL_TYPE_OPTIONS = [
     {"label": "工程化噬菌体 (engineered_phage)", "value": "engineered_phage"},
@@ -81,7 +89,8 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-ba-refresh", className="btn-outline-custom"),
-            html.Button([html.I(className="bi bi-plus-lg me-1"), "录入实验"], id="btn-ba-new", className="btn-primary-custom"),
+            # 默认隐藏
+            html.Button([html.I(className="bi bi-plus-lg me-1"), "录入实验"], id="btn-ba-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
 
@@ -129,6 +138,14 @@ layout = html.Div([
         ]
     )
 ])
+
+# ★ 新增回调：动态显示按钮
+@callback(
+    Output("btn-ba-new", "style"),
+    Input("url", "pathname")
+)
+def init_ba_btn(_):
+    return {"display": "inline-block"} if _has_perm("BiofilmAssay:write") else {"display": "none"}
 
 @callback(
     Output("ba-summary-cards", "children"),
@@ -185,12 +202,13 @@ def load_biofilm(_, __, ___):
                 ORDER BY b.created_at DESC LIMIT 100
             """)]
             
+            can_write = _has_perm("BiofilmAssay:write")
             for r in rows:
                 ctype = str(r.get("control_type") or "").strip()
                 st = str(r.get("status") or "").strip()
                 r["ctype_cn"] = CTYPE_MAP.get(ctype, ctype)
                 r["status_cn"] = STATUS_MAP.get(st, st)
-                r["actions"] = "⚙️ 编辑 / 删除"
+                r["actions"] = "⚙️ 编辑 / 删除" if can_write else "—"
                 
             return rows
     except Exception as e: 
@@ -216,6 +234,9 @@ def toggle_ba_offcanvas(new_n, cancel_n, cell, data):
     if trigger == "btn-ba-cancel":
         return False, no_update, no_update, no_update, no_update, no_update, no_update
 
+    if not _has_perm("BiofilmAssay:write"):
+        return [no_update] * 7
+
     hosts = _get_hosts()
     phages = _get_phages()
     batches = _get_batches()
@@ -229,7 +250,7 @@ def toggle_ba_offcanvas(new_n, cancel_n, cell, data):
             row = data[rowIndex]
             return True, "编辑生物膜实验", hosts, phages, batches, row["id"], {"display": "inline-block"}
 
-    return False, no_update, no_update, no_update, no_update, no_update, no_update
+    return [no_update] * 7
 
 @callback(
     Output("ba-form-ctype", "value"),
@@ -265,7 +286,7 @@ def fill_form_data(edit_id, data, cell):
                 row.get("status", "completed"),
                 row.get("batch_id")
             )
-    return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+    return [no_update] * 9
 
 @callback(
     Output("ba-form-feedback", "children"),
@@ -285,6 +306,8 @@ def fill_form_data(edit_id, data, cell):
     prevent_initial_call=True,
 )
 def save_biofilm(_, edit_id, ctype, host, phage, od_form, od_res, moi, duration, estatus, batch_id):
+    if not _has_perm("BiofilmAssay:write"):
+        return dbc.Alert("无操作权限", color="danger"), no_update, no_update
     if not batch_id:
         return dbc.Alert("必须选择实验批次", color="danger"), no_update, no_update
     try:
@@ -322,7 +345,6 @@ def save_biofilm(_, edit_id, ctype, host, phage, od_form, od_res, moi, duration,
                 msg = f"更新成功，消除率 {reduction}%"
                 target_id = edit_id
             else:
-                # ★ v0.8 修复：先 MATCH 批次，再 CREATE 节点，防止孤儿节点
                 bf_id = f"BF-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:3].upper()}"
                 s.run("""
                     MATCH (batch:ExperimentBatch {id: $batch_id})
@@ -345,7 +367,6 @@ def save_biofilm(_, edit_id, ctype, host, phage, od_form, od_res, moi, duration,
                 msg = f"录入成功，消除率 {reduction}%"
                 target_id = bf_id
 
-            # ★ 只建立 PRECEDED_BY 关系
             if phage:
                 s.run("""
                     MATCH (b:BiofilmAssay {id: $id})
@@ -366,6 +387,7 @@ def save_biofilm(_, edit_id, ctype, host, phage, od_form, od_res, moi, duration,
     prevent_initial_call=True,
 )
 def trigger_delete(n, edit_id):
+    if not _has_perm("BiofilmAssay:write"): return no_update, no_update
     if not n or not edit_id:
         return no_update, no_update
     return True, edit_id
@@ -381,6 +403,7 @@ def trigger_delete(n, edit_id):
     prevent_initial_call=True,
 )
 def confirm_delete(confirm_n, cancel_n, delete_id):
+    if not _has_perm("BiofilmAssay:write"): return False, no_update, no_update, dbc.Alert("无操作权限", color="danger")
     trigger = ctx.triggered_id
     if trigger == "btn-ba-del-cancel" or not delete_id:
         return False, no_update, no_update, no_update
