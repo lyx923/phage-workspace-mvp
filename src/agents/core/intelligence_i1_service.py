@@ -1,5 +1,5 @@
 # src/agents/core/intelligence_i1_service.py
-"""INT-I1 周期情报简报固定模板。不调用 LLM。"""
+"""INT-I1 周期情报简报固定模板。升级为两步走：查数据 + 大模型写简报。"""
 from uuid import uuid4
 
 from .errors import AgentError, AgentErrorCode
@@ -69,24 +69,41 @@ class IntelligenceI1Service:
         )
 
         plan_id = f"PLAN-{uuid4().hex[:12].upper()}"
-        step = AgentStep(
+        
+        # 🌟 步骤 1：查数据
+        step1 = AgentStep(
             step_id=f"STEP-{uuid4().hex[:12].upper()}",
             plan_id=plan_id,
             sequence=1,
-            step_type=StepType.SYNTHESIZE_RESULT,
-            name="生成周期情报简报草稿",
-            description=(
-                "只读检索病原体相关项目、事件与来源；按审核状态分层；"
-                "确定性生成草稿"
-            ),
+            step_type=StepType.READ_DATA,
+            name="拉取原始情报数据",
+            description="只读检索病原体相关项目、事件与来源",
             tool_id="intelligence.periodic_brief",
             tool_version=self.runtime.i1_brief_tool.version,
             input_references=["pathogen_id", "date_from", "date_to"],
+            expected_output_type="query_result",  # 临时产物类型
+            risk_level=RiskLevel.R1,
+            approval_required=False,
+            can_retry=True,
+        )
+        
+        # 🌟 步骤 2：大模型写简报
+        step2 = AgentStep(
+            step_id=f"STEP-{uuid4().hex[:12].upper()}",
+            plan_id=plan_id,
+            sequence=2,
+            step_type=StepType.SYNTHESIZE_RESULT,
+            name="生成深度情报简报",
+            description="调用大模型基于第一步的数据生成结构化简报",
+            tool_id="intelligence.deepseek_brief",
+            tool_version="1.0.0",
+            input_references=["_prev_artifacts"],
             expected_output_type="intelligence_brief_draft",
             risk_level=RiskLevel.R1,
             approval_required=False,
             can_retry=True,
         )
+        
         plan = AgentPlan(
             plan_id=plan_id,
             task_id=task.task_id,
@@ -98,8 +115,8 @@ class IntelligenceI1Service:
             assumptions=[],
             open_questions=[],
             required_inputs=["pathogen_id", "date_from", "date_to"],
-            expected_artifacts=["intelligence_brief_draft"],
-            steps=[step],
+            expected_artifacts=["query_result", "intelligence_brief_draft"],
+            steps=[step1, step2],
             approval_required=True,
             generated_by="INT-I1-TEMPLATE",
             status=PlanStatus.VALIDATED,

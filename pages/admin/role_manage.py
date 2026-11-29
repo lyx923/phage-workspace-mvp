@@ -1,6 +1,6 @@
 # pages/admin/role_manage.py
 import dash
-from dash import html, dcc, Input, Output, State, callback, no_update, ctx, ALL
+from dash import html, dcc, Input, Output, State, callback, no_update, ctx, ALL, MATCH
 import dash_bootstrap_components as dbc
 from config import get_driver
 from src.shared.audit_service import write_audit_event
@@ -8,39 +8,160 @@ from flask import session
 
 dash.register_page(__name__, path="/admin/role-manage", name="角色管理")
 
+# ★ 完全对齐左侧菜单结构：一级为页面，二级为按钮
 PERMISSION_TREE = {
-    "🤖 Agent 域": {
-        "任务中心": [
-            ("AgentTask:create", "创建新任务"),
-            ("AgentTask:read", "查看任务列表/回放"),
-            ("AgentTask:approve", "批准计划/结果"),
-            ("AgentTask:cancel", "强制取消任务"),
-        ]
+    "🤖 AGENT 域": {
+        "任务中心": {
+            "menu": ("AgentTask:read", "任务中心"),
+            "buttons": [("AgentTask:create", "创建新任务"), ("AgentTask:approve", "批准计划/结果"), ("AgentTask:cancel", "强制取消任务")]
+        }
     },
     "🔬 科学域": {
-        "噬菌体库": [("Phage:read", "查看列表/血缘"), ("Phage:write", "录入/编辑噬菌体")],
-        "裂解实验": [("LysisAssay:read", "查看数据"), ("LysisAssay:write", "录入/编辑"), ("LysisAssay:review", "QC 审核")],
-        "临床病例": [("ClinicalCase:read", "查看病例"), ("ClinicalCase:write", "录入/修改结局")],
-        "证据包": [("EvidencePackage:read", "查看包"), ("EvidencePackage:create", "生成草稿"), ("EvidencePackage:review", "审核")],
+        "噬菌体库": {
+            "menu": ("Phage:read", "噬菌体库"),
+            "buttons": [("Phage:write", "录入/编辑"), ("Phage:delete", "删除")]
+        },
+        "宿主菌株": {
+            "menu": ("HostStrain:read", "宿主菌株"),
+            "buttons": [("HostStrain:write", "录入/编辑")]
+        },
+        "酶基因库": {
+            "menu": ("EnzymeGene:read", "酶基因库"),
+            "buttons": [("EnzymeGene:write", "录入/编辑")]
+        },
+        "裂解实验": {
+            "menu": ("LysisAssay:read", "裂解实验"),
+            "buttons": [("LysisAssay:write", "录入/编辑"), ("LysisAssay:review", "QC 审核")]
+        },
+        "生物膜实验": {
+            "menu": ("BiofilmAssay:read", "生物膜实验"),
+            "buttons": [("BiofilmAssay:write", "录入/编辑")]
+        },
+        "临床病例": {
+            "menu": ("ClinicalCase:read", "临床病例"),
+            "buttons": [("ClinicalCase:write", "录入/修改结局")]
+        },
+        "证据包": {
+            "menu": ("EvidencePackage:read", "证据包"),
+            "buttons": [("EvidencePackage:create", "生成草稿"), ("EvidencePackage:review", "审核")]
+        }
     },
     "🕵️ 情报域": {
-        "情报事件": [("IntelligenceEvent:read", "查看概览/事件"), ("IntelligenceEvent:create", "录入/抓取"), ("IntelligenceEvent:review", "确认事实")],
-        "开发项目": [("DevelopmentProgram:read", "查看项目"), ("DevelopmentProgram:write", "新建/修改")],
-        "决策记录": [("DecisionRecord:read", "查看记录"), ("DecisionRecord:write", "复盘"), ("IntelligenceProduct:review", "审核简报")],
+        "情报概览": {
+            "menu": ("IntelligenceOverview:read", "情报概览"),
+            "buttons": [("IntelligenceOverview:write", "录入/编辑")]
+        },
+        "开发项目": {
+            "menu": ("DevelopmentProgram:read", "开发项目"),
+            "buttons": [("DevelopmentProgram:write", "新建/修改")]
+        },
+        "情报事件": {
+            "menu": ("IntelligenceEvent:read", "情报事件"),
+            "buttons": [("IntelligenceEvent:create", "录入/抓取"), ("IntelligenceEvent:review", "确认事实")]
+        },
+        "工程策略": {
+            "menu": ("EngineeringStrategy:read", "工程策略"),
+            "buttons": [("EngineeringStrategy:write", "录入/编辑")]
+        },
+        "技术评估": {
+            "menu": ("TechnologyAssessment:read", "技术评估"),
+            "buttons": [("TechnologyAssessment:write", "录入/编辑")]
+        },
+        "决策记录": {
+            "menu": ("DecisionRecord:read", "决策记录"),
+            "buttons": [("DecisionRecord:write", "复盘"), ("IntelligenceProduct:review", "审核简报")]
+        }
+    },
+    "📊 可视化": {
+        "知识图谱": {
+            "menu": ("KnowledgeGraph:read", "知识图谱"),
+            "buttons": [("KnowledgeGraph:export", "导出图谱数据")]
+        }
     },
     "⚙️ 系统管理": {
-        "用户管理": [("system:user:read", "查看列表"), ("system:user:write", "新增/编辑/删除"), ("system:user:status", "切换启停")],
+        "用户管理": {
+            "menu": ("system:user:read", "用户管理"),
+            "buttons": [("system:user:write", "新增/编辑/删除"), ("system:user:status", "切换启停")]
+        },
+        "角色管理": {
+            "menu": ("system:role:read", "角色管理"),
+            "buttons": [("system:role:write", "新增/编辑角色"), ("system:role:perms", "分配权限")]
+        },
+        "审计日志": {
+            "menu": ("system:audit:read", "审计日志"),
+            "buttons": [("system:audit:export", "导出 CSV")]
+        },
+        "数据导入": {
+            "menu": ("system:import:read", "数据导入"),
+            "buttons": [("system:import:write", "执行导入"), ("system:import:danger", "危险操作")]
+        },
+        "实验批次": {
+            "menu": ("system:batch:read", "实验批次"),
+            "buttons": [("system:batch:write", "新建批次"), ("system:batch:status", "修改状态")]
+        },
+        "Ontology 模块": {
+            "menu": ("system:ontology:read", "Ontology 模块"),
+            "buttons": [("system:ontology:sync", "同步预置模块")]
+        },
+        "Schema 管理": {
+            "menu": ("system:schema:read", "Schema 管理"),
+            "buttons": [("system:schema:reinit", "重建约束")]
+        },
+        "Schema 版本": {
+            "menu": ("system:schema_registry:read", "Schema 版本"),
+            "buttons": [("system:schema_registry:migrate", "执行迁移"), ("system:schema_registry:check", "代码检查")]
+        }
     }
 }
 
 def _init_all_permissions():
     with get_driver().session() as s:
         for domain, pages in PERMISSION_TREE.items():
-            for page, perms in pages.items():
-                for k, n in perms:
-                    s.run("MERGE (p:Permission {perm_key: $k}) SET p.name = $n", k=k, n=n)
+            for page, page_data in pages.items():
+                menu_key, menu_name = page_data["menu"]
+                s.run("MERGE (p:Permission {perm_key: $k}) SET p.name = $n", k=menu_key, n=menu_name)
+                for btn_key, btn_name in page_data["buttons"]:
+                    s.run("MERGE (p:Permission {perm_key: $k}) SET p.name = $n", k=btn_key, n=btn_name)
 
 _init_all_permissions()
+
+# ============================================================
+# 辅助渲染函数：生成单个功能卡片
+# ============================================================
+def _make_perm_card(role_key, page_name, page_data, my_perms):
+    menu_key, menu_label = page_data["menu"]
+    buttons = page_data["buttons"]
+    
+    menu_checked = menu_key in my_perms
+    button_checked = [b[0] for b in buttons if b[0] in my_perms]
+
+    return dbc.Card([
+        # 卡片头部：功能名称 + 页面访问开关
+        dbc.CardHeader([
+            html.Div(menu_label, style={"fontWeight": "700", "fontSize": "14px", "color": "var(--c-text)"}),
+            dbc.Switch(
+                id={"type": "perm-menu", "index": role_key, "page": page_name},
+                label="页面访问",
+                value=menu_checked,
+                style={"marginBottom": "0", "fontSize": "13px", "fontWeight": "600", "color": "var(--c-primary)"}
+            )
+        ], className="d-flex justify-content-between align-items-center py-2", style={"backgroundColor": "#F8FAFC"}),
+        
+        # 卡片主体：按钮权限列表
+        dbc.CardBody([
+            dcc.Checklist(
+                id={"type": "perm-checklist", "index": role_key, "page": page_name},
+                options=[{"label": f" {desc}", "value": key} for key, desc in buttons],
+                value=button_checked,
+                labelStyle={
+                    "display": "block", "marginBottom": "6px", "fontSize": "13px", 
+                    "cursor": "pointer", "color": "var(--c-text-secondary)",
+                    "padding": "4px 8px", "borderRadius": "6px", "transition": "background 0.2s"
+                },
+                inputStyle={"marginRight": "8px"}
+            ) if buttons else html.Div("无子操作权限", style={"color": "var(--c-text-muted)", "fontSize": "12px"})
+        ], className="py-2")
+    ], className="mb-0 shadow-sm border-0 h-100")
 
 layout = html.Div([
     html.Div(id="rm-error-banner"),
@@ -72,7 +193,8 @@ layout = html.Div([
 
     dcc.Store(id="store-rm-active-role"),
     dbc.Modal(
-        id="modal-rm-perms", is_open=False, size="lg", centered=True,
+        id="modal-rm-perms", is_open=False, size="xl", centered=True, 
+        scrollable=True,
         children=[
             dbc.ModalHeader(dbc.ModalTitle("分配权限")),
             dbc.ModalBody([
@@ -90,7 +212,6 @@ layout = html.Div([
         ]
     ),
 
-    # ★ 删除角色确认弹窗
     dcc.Store(id="store-rm-delete-role"),
     dbc.Modal(
         id="modal-rm-delete", is_open=False, centered=True,
@@ -168,7 +289,6 @@ def cb_save_role(_, role_key, name, desc):
     except Exception as e:
         return dbc.Alert(f"保存失败: {e}", color="danger"), no_update
 
-# ★ 删除角色逻辑
 @callback(
     Output("modal-rm-delete", "is_open"),
     Output("store-rm-delete-role", "data"),
@@ -202,7 +322,9 @@ def cb_confirm_rm_delete(confirm_n, cancel_n, role_key):
     except Exception as e:
         return False, no_update, dbc.Alert(f"删除失败: {e}", color="danger")
 
-# 权限分配相关回调 (保持不变)
+# ============================================================
+# 权限分配相关回调（★ 卡片式UI与智能联动）
+# ============================================================
 @callback(
     Output("modal-rm-perms", "is_open"),
     Output("store-rm-active-role", "data"),
@@ -223,28 +345,53 @@ def cb_open_perms(n_clicks_list):
 
     accordion_items = []
     for domain_name, pages in PERMISSION_TREE.items():
-        domain_perms = [p[0] for page in pages.values() for p in page]
+        # 计算当前域的选中计数
+        domain_perms = []
+        for page_data in pages.values():
+            domain_perms.append(page_data["menu"][0])
+            domain_perms.extend([b[0] for b in page_data["buttons"]])
         domain_checked = [p for p in domain_perms if p in my_perms]
+
+        # 生成两列网格布局
+        cards = []
+        for page_name, page_data in pages.items():
+            cards.append(dbc.Col(_make_perm_card(role_key, page_name, page_data, my_perms), md=6))
         
-        page_blocks = []
-        for page_name, perms in pages.items():
-            page_perm_keys = [p[0] for p in perms]
-            page_checked = [p for p in page_perm_keys if p in my_perms]
-            
-            page_blocks.append(
-                html.Div([
-                    html.Div(page_name, style={"fontWeight": "600", "fontSize": "13px", "marginBottom": "8px", "color": "var(--c-text-secondary)"}),
-                    dcc.Checklist(
-                        id={"type": "perm-checklist", "index": role_key, "page": page_name},
-                        options=[{"label": f" {desc} ({key})", "value": key} for key, desc in perms],
-                        value=page_checked,
-                        labelStyle={"display": "block", "marginBottom": "6px", "fontSize": "13px", "cursor": "pointer"},
-                        inputStyle={"marginRight": "8px"}
-                    )
-                ], style={"marginBottom": "16px", "paddingLeft": "10px", "borderLeft": "2px solid #E2E8F0"})
+        accordion_items.append(
+            dbc.AccordionItem(
+                dbc.Row(cards, className="g-3"), 
+                title=f"{domain_name} (已选 {len(domain_checked)}/{len(domain_perms)})"
             )
-        accordion_items.append(dbc.AccordionItem(page_blocks, title=f"{domain_name} (已选 {len(domain_checked)}/{len(domain_perms)})"))
+        )
+        
     return True, role_key, f"正在为角色 [{role_name}] 分配权限", accordion_items
+
+
+# ★ 核心联动逻辑 1：只要勾选了任意按钮，自动打开对应的页面访问开关
+@callback(
+    Output({"type": "perm-menu", "index": MATCH, "page": MATCH}, "value", allow_duplicate=True),
+    Input({"type": "perm-checklist", "index": MATCH, "page": MATCH}, "value"),
+    State({"type": "perm-menu", "index": MATCH, "page": MATCH}, "value"),
+    prevent_initial_call=True
+)
+def auto_check_menu(btn_vals, current_menu_val):
+    if btn_vals and len(btn_vals) > 0:
+        if not current_menu_val:
+            return True
+    return no_update
+
+
+# ★ 核心联动逻辑 2：关闭页面访问开关时，自动取消该页面下的所有按钮
+@callback(
+    Output({"type": "perm-checklist", "index": MATCH, "page": MATCH}, "value", allow_duplicate=True),
+    Input({"type": "perm-menu", "index": MATCH, "page": MATCH}, "value"),
+    prevent_initial_call=True
+)
+def auto_clear_buttons(menu_val):
+    if not menu_val:
+        return []
+    return no_update
+
 
 @callback(
     Output("rm-perms-accordion", "children", allow_duplicate=True),
@@ -260,40 +407,51 @@ def cb_batch_select(select_all_n, deselect_all_n, role_key):
 
     accordion_items = []
     for domain_name, pages in PERMISSION_TREE.items():
-        domain_perms = [p[0] for page in pages.values() for p in page]
-        page_blocks = []
-        for page_name, perms in pages.items():
-            page_perm_keys = [p[0] for p in perms]
-            page_checked = page_perm_keys if is_select_all else []
-            page_blocks.append(
-                html.Div([
-                    html.Div(page_name, style={"fontWeight": "600", "fontSize": "13px", "marginBottom": "8px", "color": "var(--c-text-secondary)"}),
-                    dcc.Checklist(
-                        id={"type": "perm-checklist", "index": role_key, "page": page_name},
-                        options=[{"label": f" {desc} ({key})", "value": key} for key, desc in perms],
-                        value=page_checked,
-                        labelStyle={"display": "block", "marginBottom": "6px", "fontSize": "13px", "cursor": "pointer"},
-                        inputStyle={"marginRight": "8px"}
-                    )
-                ], style={"marginBottom": "16px", "paddingLeft": "10px", "borderLeft": "2px solid #E2E8F0"})
+        total_in_domain = sum(1 + len(p["buttons"]) for p in pages.values())
+        checked_count = total_in_domain if is_select_all else 0
+        
+        if is_select_all:
+            # 全选：传入包含所有 Key 的字典模拟全部勾选状态
+            my_perms = set()
+            for p_data in pages.values():
+                my_perms.add(p_data["menu"][0])
+                my_perms.update([b[0] for b in p_data["buttons"]])
+            cards = [dbc.Col(_make_perm_card(role_key, p_name, p_data, my_perms), md=6) for p_name, p_data in pages.items()]
+        else:
+            # 清空：传入空集合
+            cards = [dbc.Col(_make_perm_card(role_key, p_name, p_data, set()), md=6) for p_name, p_data in pages.items()]
+
+        accordion_items.append(
+            dbc.AccordionItem(
+                dbc.Row(cards, className="g-3"), 
+                title=f"{domain_name} (已选 {checked_count}/{total_in_domain})"
             )
-        checked_count = len(domain_perms) if is_select_all else 0
-        accordion_items.append(dbc.AccordionItem(page_blocks, title=f"{domain_name} (已选 {checked_count}/{len(domain_perms)})"))
+        )
     return accordion_items
+
 
 @callback(
     Output("modal-rm-perms", "is_open", allow_duplicate=True),
     Output("btn-rm-refresh", "n_clicks", allow_duplicate=True),
     Input("btn-rm-perms-save", "n_clicks"), Input("btn-rm-perms-cancel", "n_clicks"),
-    State("store-rm-active-role", "data"), State({"type": "perm-checklist", "index": ALL, "page": ALL}, "value"),
+    State("store-rm-active-role", "data"), 
+    State({"type": "perm-menu", "index": ALL, "page": ALL}, "value"),
+    State({"type": "perm-checklist", "index": ALL, "page": ALL}, "value"),
     prevent_initial_call=True,
 )
-def cb_save_perms(save_n, cancel_n, role_key, all_values):
+def cb_save_perms(save_n, cancel_n, role_key, menu_values, button_values):
     if ctx.triggered_id == "btn-rm-perms-cancel" or not role_key: return False, no_update
+    
     selected_perms = []
-    if all_values:
-        for val_list in all_values:
+    if menu_values:
+        for val in menu_values:
+            if val: selected_perms.append(val)
+    if button_values:
+        for val_list in button_values:
             if val_list: selected_perms.extend(val_list)
+            
+    selected_perms = list(set(selected_perms))
+    
     try:
         with get_driver().session() as s:
             s.run("MATCH (:Role {role_key: $r})-[rel:HAS_PERMISSION]->() DELETE rel", r=role_key)

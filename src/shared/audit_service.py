@@ -1,11 +1,5 @@
 # src/shared/audit_service.py
-"""不可变审计事件写入与查询。
-
-变更说明（Agent v0.8 批次）：
-- 扩展 write_audit_event 支持 correlation_id / domain / task_id / step_id；
-- 追加 4 个可选参数，现有调用不变；
-- AuditEvent 节点新增对应字段与索引。
-"""
+"""不可变审计事件写入与查询。"""
 import json
 import uuid
 from datetime import datetime, timezone
@@ -75,6 +69,7 @@ VALID_ACTION_TYPES = {
     # 🌟 新增：关系治理相关动作
     "RELATION_REQUEST_CREATE",
     "RELATION_REQUEST_APPROVE",
+    "RELATION_REQUEST_WITHDRAW", # 🌟 新增
     "RELATION_EXECUTE",
 }
 
@@ -92,13 +87,12 @@ def write_audit_event(
     delta: Optional[Dict] = None,
     reason: Optional[str] = None,
     session_id: Optional[str] = None,
-    # ── v0.8 Agent 批次新增（全部可选，向后兼容） ──
     correlation_id: Optional[str] = None,
     domain: Optional[str] = None,
     task_id: Optional[str] = None,
     step_id: Optional[str] = None,
 ) -> str:
-    """写入不可变审计日志节点（PRD 6.1.1 / 15）。"""
+    """写入不可变审计日志节点。"""
     if action_type not in VALID_ACTION_TYPES:
         raise ValueError(
             f"非法 action_type: {action_type}。合法值: {sorted(VALID_ACTION_TYPES)}"

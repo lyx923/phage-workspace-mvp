@@ -1,13 +1,5 @@
 # src/agents/core/execution_service.py
-"""受控 Agent 最小执行器。
-
-v0.8.2 (Step 4) 变更：
-- 构造器新增 admission_service
-- execute_step 中在 ContextSnapshot 校验之后、Step→EXECUTING 之前
-  插入 ModelAdmissionService 闸门，未通过直接抛 MODEL_INELIGIBLE，
-  任务状态保持不变（与 permission_service 行为一致）
-- AGENT_STEP_START 审计 delta 记录 admission_decision
-"""
+"""受控 Agent 最小执行器。"""
 import time
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -47,13 +39,6 @@ def _utc_now_iso() -> str:
 
 
 def _summarize_payload(payload: dict, *, max_len: int = 500) -> dict:
-    """生成 payload 摘要，仅用于审计，不落全量数据。
-
-    - 短字符串保留
-    - 长字符串截断
-    - 列表保留长度 + 前 3 项
-    - 字典保留键名
-    """
     out = {}
     for k, v in (payload or {}).items():
         if isinstance(v, str):
@@ -94,7 +79,7 @@ class AgentExecutionService:
         permission_service: PermissionService,
         context_service: ContextService,
         tool_registry: ToolRegistry,
-        admission_service: ModelAdmissionService,   # ★ Step 4 新增
+        admission_service: ModelAdmissionService,
         tools: Dict[str, AgentTool],
         audit_writer: Callable[..., str],
         tool_call_repository: AgentToolCallRepository,
@@ -140,16 +125,12 @@ class AgentExecutionService:
         if plan is None:
             raise AgentError(AgentErrorCode.PLAN_NOT_FOUND, "任务当前计划不存在", correlation_id=task.correlation_id)
 
-        # 严格校验计划状态
         if plan.status != PlanStatus.APPROVED:
             raise AgentError(
                 AgentErrorCode.PLAN_NOT_APPROVED,
                 "计划状态不是 APPROVED，拒绝执行；请走计划审核流程",
                 correlation_id=task.correlation_id,
-                details={
-                    "plan_id": plan.plan_id,
-                    "plan_status": plan.status.value,
-                },
+                details={"plan_id": plan.plan_id, "plan_status": plan.status.value},
             )
 
         if plan.version != task.current_plan_version:
@@ -199,9 +180,20 @@ class AgentExecutionService:
             domain=task.domain, current_tool_registry_version=self.tool_registry.version,
         )
 
-        # ★ Step 4 新增：模型输入契约准入闸门
-        #   位置：ContextSnapshot 校验之后、Step→EXECUTING 之前
-        #   失败：直接抛 MODEL_INELIGIBLE，任务状态保持不变（与 permission 行为一致）
+        # 🌟 新增：多步骤自动上下文注入
+        if step.sequence > 1:
+            all_steps = self.step_repository.list_for_plan(plan.plan_id)
+            prev_steps = [s for s in all_steps if s.sequence < step.sequence and s.status == StepStatus.COMPLETED]
+            prev_artifacts = []
+            for ps in prev_steps:
+                arts = self.artifact_repository.list_for_task(task.task_id)
+                for a in arts:
+                    if a.step_id == ps.step_id:
+                        prev_artifacts.append(a.content)
+            if prev_artifacts:
+                payload = dict(payload)
+                payload["_prev_artifacts"] = prev_artifacts
+
         admission = self.admission_service.require(
             tool_id=step.tool_id,
             tool_version=planned_tool_version,
@@ -221,7 +213,7 @@ class AgentExecutionService:
                 "tool_id": step.tool_id,
                 "tool_version": planned_tool_version,
                 "permission_decision": permission.to_dict(),
-                "admission_decision": admission.to_dict(),   # ★ Step 4 新增
+                "admission_decision": admission.to_dict(),
             },
             reason="开始执行 Agent 步骤",
         )
@@ -233,7 +225,6 @@ class AgentExecutionService:
             schema_version=snapshot.schema_version,
         )
 
-        # 创建 AgentToolCall（STARTED）
         tool_call = self.tool_call_repository.create(AgentToolCall(
             tool_call_id=f"TC-{uuid4().hex[:12].upper()}",
             task_id=task.task_id,
@@ -270,7 +261,6 @@ class AgentExecutionService:
                 domain=task.domain.value, supersedes_artifact_id=supersedes_artifact_id,
             )
 
-            # ToolCall → SUCCEEDED（写失败不影响主流程）
             try:
                 self.tool_call_repository.save(replace(
                     tool_call,
@@ -311,7 +301,6 @@ class AgentExecutionService:
         except Exception as exc:
             latency_ms = int((time.monotonic() - start_ts) * 1000)
 
-            # ToolCall → FAILED（写失败不掩盖原始异常）
             try:
                 self.tool_call_repository.save(replace(
                     tool_call,

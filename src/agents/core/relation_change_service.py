@@ -1,5 +1,6 @@
 # src/agents/core/relation_change_service.py
 """关系变更申请与双人确认服务。"""
+from datetime import datetime, timezone, timedelta
 from typing import Callable, Optional
 from uuid import uuid4
 
@@ -21,7 +22,9 @@ class RelationChangeService:
         req_id = f"REQ-{uuid4().hex[:12].upper()}"
         corr_id = f"CORR-{uuid4().hex[:12].upper()}"
         
-        # 写入 Neo4j (使用简单的状态属性)
+        now = datetime.now(timezone.utc)
+        expires_at = (now + timedelta(days=7)).isoformat() # 🌟 默认 7 天过期
+        
         with self.driver.session() as s:
             s.run("""
                 CREATE (r:RelationChangeRequest {
@@ -32,12 +35,13 @@ class RelationChangeService:
                     requested_by: $requested_by,
                     status: $status,
                     created_at: $created_at,
+                    expires_at: $expires_at,
                     correlation_id: $corr_id
                 })
             """, req_id=req_id, source_id=source_id, target_id=target_id,
                  relation_type=relation_type, requested_by=requested_by,
                  status=RelationRequestStatus.PENDING_REVIEW.value,
-                 created_at=utc_now_iso(), corr_id=corr_id)
+                 created_at=now.isoformat(), expires_at=expires_at, corr_id=corr_id)
 
         self.audit_writer(
             action_type="RELATION_REQUEST_CREATE",
@@ -52,24 +56,27 @@ class RelationChangeService:
         return RelationChangeRequest(
             request_id=req_id, source_id=source_id, target_id=target_id,
             relation_type=relation_type, requested_by=requested_by,
-            status=RelationRequestStatus.PENDING_REVIEW, correlation_id=corr_id
+            status=RelationRequestStatus.PENDING_REVIEW, expires_at=expires_at, correlation_id=corr_id
         )
 
-    def approve_request(
-        self, *, request_id: str, approver_id: str
-    ) -> str:
+    def approve_request(self, *, request_id: str, approver_id: str) -> str:
         """双人确认逻辑：审批人不能是申请人，且必须有两人审批。"""
         with self.driver.session() as s:
             rec = s.run("""
                 MATCH (r:RelationChangeRequest {request_id: $req_id})
                 RETURN r.requested_by AS req_by, r.status AS status,
-                       r.first_approver AS fa, r.correlation_id AS corr_id
+                       r.first_approver AS fa, r.correlation_id AS corr_id,
+                       r.expires_at AS expires_at
             """, req_id=request_id).single()
 
             if not rec:
                 raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "申请不存在")
             if rec["status"] != RelationRequestStatus.PENDING_REVIEW.value:
                 raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "当前状态不可审批")
+                
+            if rec["expires_at"] and datetime.fromisoformat(rec["expires_at"]) < datetime.now(timezone.utc):
+                raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "申请已过期，无法审批")
+                
             if approver_id == rec["req_by"]:
                 raise AgentError(AgentErrorCode.PERMISSION_DENIED, "不能审批自己发起的申请")
 
@@ -111,13 +118,15 @@ class RelationChangeService:
                 MATCH (r:RelationChangeRequest {request_id: $req_id})
                 RETURN r.status AS status, r.source_id AS source_id,
                        r.target_id AS target_id, r.relation_type AS rel_type,
-                       r.correlation_id AS corr_id
+                       r.correlation_id AS corr_id, r.expires_at AS expires_at
             """, req_id=request_id).single()
 
             if not rec:
                 raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "申请不存在")
             if rec["status"] != RelationRequestStatus.APPROVED.value:
                 raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "只有 APPROVED 状态可以执行")
+            if rec["expires_at"] and datetime.fromisoformat(rec["expires_at"]) < datetime.now(timezone.utc):
+                raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "申请已过期，禁止执行")
 
             source_id = rec["source_id"]
             target_id = rec["target_id"]
@@ -159,3 +168,33 @@ class RelationChangeService:
             reason="关系正式写入图谱",
         )
         return "关系已成功写入图谱"
+
+    def withdraw_request(self, *, request_id: str, requested_by: str) -> str:
+        """撤回关系变更申请。"""
+        with self.driver.session() as s:
+            rec = s.run("""
+                MATCH (r:RelationChangeRequest {request_id: $req_id})
+                RETURN r.requested_by AS req_by, r.status AS status, r.correlation_id AS corr_id
+            """, req_id=request_id).single()
+
+            if not rec:
+                raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "申请不存在")
+            if rec["req_by"] != requested_by:
+                raise AgentError(AgentErrorCode.PERMISSION_DENIED, "只能撤回自己发起的申请")
+            if rec["status"] not in {RelationRequestStatus.PENDING_REVIEW.value, RelationRequestStatus.APPROVED.value}:
+                raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "只能撤回处于待审批或已批准（未执行）状态的申请")
+            
+            s.run("""
+                MATCH (r:RelationChangeRequest {request_id: $req_id})
+                SET r.status = $status
+            """, req_id=request_id, status=RelationRequestStatus.WITHDRAWN.value)
+
+        self.audit_writer(
+            action_type="RELATION_REQUEST_WITHDRAW",
+            object_type="RelationChangeRequest",
+            object_id=request_id,
+            actor_id=requested_by,
+            correlation_id=rec["corr_id"],
+            reason="发起人撤回申请",
+        )
+        return "申请已成功撤回"

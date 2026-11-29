@@ -1,12 +1,5 @@
 # src/agents/core/models.py
-"""Agent 核心数据结构。
-
-说明：
-1. 这些结构不承担数据库持久化；
-2. 正式存储由 Repository 实现；
-3. 时间统一使用带 UTC 时区的 ISO 8601 字符串；
-4. 不在对象中保存密钥、数据库口令或完整敏感输入。
-"""
+"""Agent 核心数据结构。"""
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -99,8 +92,6 @@ class TrustLevel(str, Enum):
     EXPIRED = "EXPIRED"
     REVOKED = "REVOKED"
 
-
-# ── 第 3 批：Artifact 与 Findings ─────────────────────────────
 
 class ArtifactType(str, Enum):
     QUERY_RESULT = "query_result"
@@ -230,8 +221,6 @@ class AgentArtifact:
         return result
 
 
-# ── 任务 / 计划 / 步骤 ─────────────────────────────────────────
-
 @dataclass
 class AgentStep:
     step_id: str
@@ -253,7 +242,6 @@ class AgentStep:
     completed_at: Optional[str] = None
     error_code: Optional[str] = None
     error_summary: Optional[str] = None
-    # 第 3 批新增字段（带默认值，向后兼容）
     tool_version: Optional[str] = None
     record_version: int = 1
 
@@ -370,8 +358,6 @@ class ContextSnapshot:
         return result
 
 
-# ── 审批 ──────────────────────────────────────────────────────
-
 class ApprovalType(str, Enum):
     PLAN = "PLAN"
     STEP = "STEP"
@@ -468,8 +454,6 @@ class PermissionDecision:
         return asdict(self)
 
 
-# ── 第 4 批：人工干预 ─────────────────────────────────────────
-
 class InterventionType(str, Enum):
     PAUSE = "PAUSE"
     RESUME = "RESUME"
@@ -500,7 +484,7 @@ class AgentIntervention:
         result["intervention_type"] = self.intervention_type.value
         return result
 
- # ── 第 5 批：工具调用审计（PRD 6.4）────────────────────────────
+
 class ToolCallStatus(str, Enum):
     STARTED = "STARTED"
     SUCCEEDED = "SUCCEEDED"
@@ -539,6 +523,7 @@ class RelationRequestStatus(str, Enum):
     APPROVED = "APPROVED"
     EXECUTED = "EXECUTED"
     REJECTED = "REJECTED"
+    WITHDRAWN = "WITHDRAWN"  # 🌟 新增：已撤回
 
 @dataclass
 class RelationChangeRequest:
@@ -551,5 +536,6 @@ class RelationChangeRequest:
     first_approver: Optional[str] = None
     second_approver: Optional[str] = None
     created_at: str = field(default_factory=utc_now_iso)
+    expires_at: Optional[str] = None # 🌟 新增：过期时间
     executed_at: Optional[str] = None
     correlation_id: Optional[str] = None

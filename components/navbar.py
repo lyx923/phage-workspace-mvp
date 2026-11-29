@@ -3,62 +3,69 @@ from dash import html, dcc, clientside_callback, Input, Output, callback, no_upd
 from flask import session
 from config import Config, get_driver
 
+# 顶部下拉菜单，添加了第四个参数：对应权限 Key
 SCIENTIFIC_MENU = [
     {"section": "研究对象", "items": [
-        ("bi bi-virus", "噬菌体库", "/scientific/phage-library"),
-        ("bi bi-diagram-3", "宿主菌株图谱", "/scientific/host-strain"),
+        ("bi bi-virus", "噬菌体库", "/scientific/phage-library", "Phage:read"),
+        ("bi bi-diagram-3", "宿主菌株图谱", "/scientific/host-strain", "HostStrain:read"),
     ]},
     {"section": "实验与结果", "items": [
-        ("bi bi-bezier2", "酶基因库", "/scientific/enzyme-gene"),
-        ("bi bi-eyedropper", "裂解实验记录", "/scientific/lysis-assay"),
-        ("bi bi-bounding-box", "生物膜实验", "/scientific/biofilm-assay"),
-        ("bi bi-journal-medical", "临床病例", "/scientific/clinical-cases"),
-        ("bi bi-folder2-open", "证据包管理", "/scientific/evidence-packages"),
+        ("bi bi-bezier2", "酶基因库", "/scientific/enzyme-gene", "EnzymeGene:read"),
+        ("bi bi-eyedropper", "裂解实验记录", "/scientific/lysis-assay", "LysisAssay:read"),
+        ("bi bi-bounding-box", "生物膜实验", "/scientific/biofilm-assay", "BiofilmAssay:read"),
+        ("bi bi-journal-medical", "临床病例", "/scientific/clinical-cases", "ClinicalCase:read"),
+        ("bi bi-folder2-open", "证据包管理", "/scientific/evidence-packages", "EvidencePackage:read"),
     ]},
 ]
 
 CI_MENU = [
     {"section": "情报与决策", "items": [
-        ("bi bi-bar-chart-line", "情报概览", "/ci/intelligence-board"),
-        ("bi bi-building", "开发项目", "/ci/programs"),
-        ("bi bi-broadcast", "情报事件", "/ci/events"),
-        ("bi bi-file-earmark-check", "决策记录", "/ci/decision-records"),
+        ("bi bi-bar-chart-line", "情报概览", "/ci/intelligence-board", "IntelligenceOverview:read"),
+        ("bi bi-building", "开发项目", "/ci/programs", "DevelopmentProgram:read"),
+        ("bi bi-broadcast", "情报事件", "/ci/events", "IntelligenceEvent:read"),
+        ("bi bi-file-earmark-check", "决策记录", "/ci/decision-records", "DecisionRecord:read"),
     ]},
     {"section": "工程分析", "items": [
-        ("bi bi-cpu", "工程策略", "/ci/strategies"),
-        ("bi bi-graph-up-arrow", "技术评估", "/ci/tech-assessment"),
+        ("bi bi-cpu", "工程策略", "/ci/strategies", "EngineeringStrategy:read"),
+        ("bi bi-graph-up-arrow", "技术评估", "/ci/tech-assessment", "TechnologyAssessment:read"),
     ]},
 ]
 
 ADMIN_MENU = [
     {"section": "数据管理", "items": [
-        ("bi bi-people", "用户管理", "/admin/user-manage"),
-        ("bi bi-person-badge", "角色管理", "/admin/role-manage"),
-        ("bi bi-layers", "实验批次", "/admin/experiment-batch"),
-        ("bi bi-cloud-upload", "数据导入", "/admin/data-import"),
-        ("bi bi-database-gear", "Schema 管理", "/admin/schema"),
+        ("bi bi-people", "用户管理", "/admin/user-manage", "system:user:read"),
+        ("bi bi-person-badge", "角色管理", "/admin/role-manage", "system:role:read"),
+        ("bi bi-layers", "实验批次", "/admin/experiment-batch", "system:batch:read"),
+        ("bi bi-cloud-upload", "数据导入", "/admin/data-import", "system:import:read"),
+        ("bi bi-database-gear", "Schema 管理", "/admin/schema", "system:schema:read"),
     ]},
     {"section": "审计与治理", "items": [
-        ("bi bi-code-square", "Schema 版本", "/admin/schema-registry"),
-        ("bi bi-shield-check", "审计日志", "/admin/audit-log"),
-        ("bi bi-puzzle", "Ontology 模块", "/admin/ontology-module"),
+        ("bi bi-code-square", "Schema 版本", "/admin/schema-registry", "system:schema_registry:read"),
+        ("bi bi-shield-check", "审计日志", "/admin/audit-log", "system:audit:read"),
+        ("bi bi-puzzle", "Ontology 模块", "/admin/ontology-module", "system:ontology:read"),
     ]},
 ]
 
-def _build_mega_col(menu_def):
+def _build_mega_col(menu_def, perms, is_admin):
+    """根据用户权限动态构建大菜单的列"""
     cols = []
     for section in menu_def:
-        items = [
-            html.A(
-                [html.I(className=f"{icon} icon", style={"marginRight": "8px"}), html.Span(label)],
-                href=href, className="mega-menu-item",
-            )
-            for icon, label, href in section["items"]
-        ]
-        cols.append(html.Div([
-            html.Div(section["section"], className="mega-menu-section-title"),
-            html.Div(items),
-        ], className="mega-menu-col"))
+        items = []
+        for icon, label, href, perm in section["items"]:
+            # 只有拥有对应权限，或者为超级管理员时才渲染
+            if is_admin or perm in perms:
+                items.append(
+                    html.A(
+                        [html.I(className=f"{icon} icon", style={"marginRight": "8px"}), html.Span(label)],
+                        href=href, className="mega-menu-item",
+                    )
+                )
+        # 如果这一列下面有用户能看到的菜单，才把这一列加进去
+        if items:
+            cols.append(html.Div([
+                html.Div(section["section"], className="mega-menu-section-title"),
+                html.Div(items),
+            ], className="mega-menu-col"))
     return cols
 
 def _get_user_perms():
@@ -89,12 +96,12 @@ def create_navbar():
             
             html.Div(id="nav-item-scientific", style={"position": "relative", "display": "none"}, children=[
                 html.Button(["科学域", html.I(className="bi bi-chevron-down caret ms-1")], id="nav-scientific-btn", className="nav-item-btn", n_clicks=0),
-                html.Div(id="mega-scientific", className="mega-menu", children=_build_mega_col(SCIENTIFIC_MENU)),
+                html.Div(id="mega-scientific", className="mega-menu"), # 由回调动态填充
             ]),
             
             html.Div(id="nav-item-ci", style={"position": "relative", "display": "none"}, children=[
                 html.Button(["情报域", html.I(className="bi bi-chevron-down caret ms-1")], id="nav-ci-btn", className="nav-item-btn", n_clicks=0),
-                html.Div(id="mega-ci", className="mega-menu", children=_build_mega_col(CI_MENU)),
+                html.Div(id="mega-ci", className="mega-menu"), # 由回调动态填充
             ]),
 
             html.A("知识图谱", href="/knowledge-graph", className="nav-item-btn"),
@@ -106,7 +113,7 @@ def create_navbar():
                 
                 html.Div(id="nav-item-admin", style={"position": "relative", "display": "none"}, children=[
                     html.Button(html.I(className="bi bi-gear"), id="nav-admin-btn", className="icon-btn", n_clicks=0, title="系统管理"),
-                    html.Div(id="mega-admin", className="mega-menu", style={"right": "0", "left": "auto", "minWidth": "340px"}, children=_build_mega_col(ADMIN_MENU)),
+                    html.Div(id="mega-admin", className="mega-menu", style={"right": "0", "left": "auto", "minWidth": "340px"}), # 由回调动态填充
                 ]),
                 
                 html.Div(className="user-menu-wrap", children=[
@@ -128,23 +135,37 @@ def create_navbar():
     Output("nav-item-scientific", "style"),
     Output("nav-item-ci", "style"),
     Output("nav-item-admin", "style"),
+    Output("mega-scientific", "children"),
+    Output("mega-ci", "children"),
+    Output("mega-admin", "children"),
     Input("url", "pathname"),
 )
 def render_navbar_visibility(pathname):
     perms = _get_user_perms()
     is_admin = "system:admin:all" in perms
     
-    can_scientific = is_admin or "Phage:read" in perms
-    can_ci = is_admin or "IntelligenceEvent:read" in perms
-    can_admin = is_admin or "system:user:read" in perms
+    # 动态生成下拉菜单的内容
+    sci_children = _build_mega_col(SCIENTIFIC_MENU, perms, is_admin)
+    ci_children = _build_mega_col(CI_MENU, perms, is_admin)
+    admin_children = _build_mega_col(ADMIN_MENU, perms, is_admin)
+
+    # 如果子菜单为空，就不显示顶部对应的按钮
+    can_scientific = bool(sci_children)
+    can_ci = bool(ci_children)
+    can_admin = bool(admin_children)
 
     return (
         {"position": "relative", "display": "block"} if can_scientific else {"display": "none"},
         {"position": "relative", "display": "block"} if can_ci else {"display": "none"},
         {"position": "relative", "display": "block"} if can_admin else {"display": "none"},
+        sci_children,
+        ci_children,
+        admin_children,
     )
 
-# 客户端交互回调保持原样
+# ============================================================
+# 客户端交互回调（保持原样）
+# ============================================================
 clientside_callback(
     """
     function(n1, n2, n3) {

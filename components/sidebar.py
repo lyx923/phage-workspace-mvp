@@ -3,40 +3,40 @@ from dash import html, Input, Output, callback
 from flask import session
 from config import get_driver
 
-# 左侧菜单结构，绑定对应的查看权限 (read)
+# 左侧菜单结构，已与“角色管理”的权限树完全对齐
 SIDEBAR_STRUCTURE = [
     {"section": "Agent 域", "items": [
         ("bi bi-robot", "任务中心", "/agent/task-center", "AgentTask:read"),
     ]},
     {"section": "科学域", "items": [
         ("bi bi-virus", "噬菌体库", "/scientific/phage-library", "Phage:read"),
-        ("bi bi-diagram-3", "宿主菌株", "/scientific/host-strain", "Phage:read"),
-        ("bi bi-bezier2", "酶基因库", "/scientific/enzyme-gene", "Phage:read"),
+        ("bi bi-diagram-3", "宿主菌株", "/scientific/host-strain", "HostStrain:read"),
+        ("bi bi-bezier2", "酶基因库", "/scientific/enzyme-gene", "EnzymeGene:read"),
         ("bi bi-eyedropper", "裂解实验", "/scientific/lysis-assay", "LysisAssay:read"),
-        ("bi bi-bounding-box", "生物膜实验", "/scientific/biofilm-assay", "LysisAssay:read"),
+        ("bi bi-bounding-box", "生物膜实验", "/scientific/biofilm-assay", "BiofilmAssay:read"),
         ("bi bi-journal-medical", "临床病例", "/scientific/clinical-cases", "ClinicalCase:read"),
         ("bi bi-folder2-open", "证据包", "/scientific/evidence-packages", "EvidencePackage:read"),
     ]},
     {"section": "情报域", "items": [
-        ("bi bi-bar-chart-line", "情报概览", "/ci/intelligence-board", "IntelligenceEvent:read"),
+        ("bi bi-bar-chart-line", "情报概览", "/ci/intelligence-board", "IntelligenceOverview:read"),
         ("bi bi-building", "开发项目", "/ci/programs", "DevelopmentProgram:read"),
         ("bi bi-broadcast", "情报事件", "/ci/events", "IntelligenceEvent:read"),
         ("bi bi-cpu", "工程策略", "/ci/strategies", "EngineeringStrategy:read"),
-        ("bi bi-graph-up-arrow", "技术评估", "/ci/tech-assessment", "EngineeringStrategy:read"),
+        ("bi bi-graph-up-arrow", "技术评估", "/ci/tech-assessment", "TechnologyAssessment:read"),
         ("bi bi-file-earmark-check","决策记录", "/ci/decision-records", "DecisionRecord:read"),
     ]},
     {"section": "可视化", "items": [
-        ("bi bi-share", "知识图谱", "/knowledge-graph", "Phage:read"),
+        ("bi bi-share", "知识图谱", "/knowledge-graph", "KnowledgeGraph:read"),
     ]},
     {"section": "系统管理", "items": [
         ("bi bi-people", "用户管理", "/admin/user-manage", "system:user:read"),
         ("bi bi-person-badge", "角色管理", "/admin/role-manage", "system:role:read"),
-        ("bi bi-layers", "实验批次", "/admin/experiment-batch", "system:user:read"),
-        ("bi bi-cloud-upload", "数据导入", "/admin/data-import", "system:user:read"),
-        ("bi bi-database-gear", "Schema", "/admin/schema", "system:user:read"),
-        ("bi bi-code-square", "Schema版本", "/admin/schema-registry", "system:user:read"),
-        ("bi bi-shield-check", "审计日志", "/admin/audit-log", "system:user:read"),
-        ("bi bi-puzzle", "Ontology", "/admin/ontology-module", "system:user:read"),
+        ("bi bi-layers", "实验批次", "/admin/experiment-batch", "system:batch:read"),
+        ("bi bi-cloud-upload", "数据导入", "/admin/data-import", "system:import:read"),
+        ("bi bi-database-gear", "Schema 管理", "/admin/schema", "system:schema:read"),
+        ("bi bi-code-square", "Schema 版本", "/admin/schema-registry", "system:schema_registry:read"),
+        ("bi bi-shield-check", "审计日志", "/admin/audit-log", "system:audit:read"),
+        ("bi bi-puzzle", "Ontology 模块", "/admin/ontology-module", "system:ontology:read"),
     ]},
 ]
 
@@ -73,6 +73,7 @@ def render_sidebar(pathname):
     for group in SIDEBAR_STRUCTURE:
         allowed_items = []
         for icon_cls, label, href, perm in group["items"]:
+            # 只要拥有对应权限，或者拥有超级管理员权限，就可以看到该菜单
             if is_admin or perm in perms:
                 allowed_items.append((icon_cls, label, href))
 

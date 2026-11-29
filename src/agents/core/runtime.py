@@ -13,10 +13,11 @@ from .context_service import ContextService
 from .execution_service import AgentExecutionService
 from .intelligence_i1_service import IntelligenceI1Service
 from .intelligence_i2_service import IntelligenceI2Service
-from .intelligence_i3_service import IntelligenceI3Service  # 🌟 新增：I3 业务服务
+from .intelligence_i3_service import IntelligenceI3Service
 from .intervention_service import AgentInterventionService
 from .models import Domain, RiskLevel
 from .model_admission_service import ModelAdmissionService
+from .model_router_service import ModelRouterService
 from .neo4j_command_service import Neo4jAgentCommandService
 from .neo4j_repositories import (
     Neo4jAgentApprovalRepository, Neo4jAgentArtifactRepository,
@@ -31,10 +32,10 @@ from .result_review_service import AgentResultReviewService
 from .retry_policy import RetryPolicy
 from .scientific_s1_service import ScientificS1Service
 from .scientific_s2_service import ScientificS2Service
+from .scientific_s3_service import ScientificS3Service
 from .step_retry_service import AgentStepRetryService
 from .task_service import AgentTaskService
 from .timeline_service import AgentTimelineService
-# 🌟 导入 I1、I2、I3 工具
 from src.agents.tools.intelligence_read_tools import (
     PeriodicIntelligenceBriefTool, 
     UnlinkedProgramCheckTool, 
@@ -42,7 +43,11 @@ from src.agents.tools.intelligence_read_tools import (
 )
 from src.agents.tools.scientific_read_tools import BatchCompletenessTool
 from src.agents.tools.scientific_draft_tools import EvidencePackageDraftTool
+from src.agents.tools.test_model_tool import EchoTestModelTool
+from src.agents.tools.deepseek_summary_tool import DeepSeekSummaryTool
+from src.agents.tools.intelligence_draft_tools import DeepSeekIntelBriefTool # 🌟 新增：导入情报大模型工具
 from .relation_change_service import RelationChangeService
+from .test_router_service import TestRouterService
 
 
 def _query_runner(cypher: str, **params):
@@ -82,6 +87,7 @@ class AgentRuntime:
         # 基础服务
         self.permission_service = PermissionService()
         self.admission_service = ModelAdmissionService()
+        self.router_service = ModelRouterService()
         self.context_service = ContextService()
         self.approval_service = ApprovalService(self.approval_repository, audit_writer=self.audit_writer)
         self.approval_expiry_service = ApprovalExpiryService(repository=self.approval_repository, audit_writer=self.audit_writer)
@@ -95,16 +101,22 @@ class AgentRuntime:
         self.batch_tool = BatchCompletenessTool(query_runner=_query_runner)
         self.i1_brief_tool = PeriodicIntelligenceBriefTool(query_runner=_query_runner)
         self.i2_check_tool = UnlinkedProgramCheckTool(query_runner=_query_runner)
-        self.i3_conflict_tool = ConflictAnalysisTool(query_runner=_query_runner) # 🌟 新增：I3 工具实例
+        self.i3_conflict_tool = ConflictAnalysisTool(query_runner=_query_runner)
         self.s2_draft_tool = EvidencePackageDraftTool(query_runner=_query_runner)
+        self.echo_tool = EchoTestModelTool(query_runner=_query_runner)
+        self.deepseek_summary_tool = DeepSeekSummaryTool(query_runner=_query_runner)
+        self.intel_brief_tool = DeepSeekIntelBriefTool(query_runner=_query_runner) # 🌟 新增：实例化情报大模型工具
 
-        # 将工具实例组装成字典，供 execution_service 使用
+        # 将工具实例组装成字典
         self.tools = {
             self.batch_tool.tool_id: self.batch_tool,
             self.i1_brief_tool.tool_id: self.i1_brief_tool,
             self.i2_check_tool.tool_id: self.i2_check_tool,
-            self.i3_conflict_tool.tool_id: self.i3_conflict_tool, # 🌟 新增：加入字典
+            self.i3_conflict_tool.tool_id: self.i3_conflict_tool,
             self.s2_draft_tool.tool_id: self.s2_draft_tool,
+            self.echo_tool.tool_id: self.echo_tool,
+            self.deepseek_summary_tool.tool_id: self.deepseek_summary_tool,
+            self.intel_brief_tool.tool_id: self.intel_brief_tool, # 🌟 新增：加入字典
         }
 
         # 注册工具定义
@@ -135,7 +147,6 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.intelligence_read_tools:UnlinkedProgramCheckTool",
             permission_resource="IntelligenceBriefDraft", permission_action="create",
         )
-        # 🌟 新增：I3 工具定义
         i3_definition = ToolDefinition(
             tool_id=self.i3_conflict_tool.tool_id, name="I3 冲突分析", domain=Domain.INTELLIGENCE,
             version=self.i3_conflict_tool.version, description="多来源冲突比对", access_mode="read",
@@ -154,14 +165,43 @@ class AgentRuntime:
             implementation_ref="src.agents.tools.scientific_draft_tools:EvidencePackageDraftTool",
             permission_resource="EvidencePackage", permission_action="create",
         )
+        echo_definition = ToolDefinition(
+            tool_id=self.echo_tool.tool_id, name="测试路由模型", domain=Domain.INTELLIGENCE,
+            version=self.echo_tool.version, description="用于验证模型路由和准入链路的测试模型", access_mode="read",
+            allowed_object_types=frozenset({"*"}),
+            allowed_roles=frozenset({"analyst", "data_manager", "admin"}), risk_level=RiskLevel.R1,
+            approval_required=False, max_results=500, timeout_seconds=30, audit_required=True, enabled=True,
+            implementation_ref="src.agents.tools.test_model_tool:EchoTestModelTool",
+            permission_resource="IntelligenceBriefDraft", permission_action="create",
+        )
+        summary_definition = ToolDefinition(
+            tool_id=self.deepseek_summary_tool.tool_id, name="DeepSeek 总结工具", domain=Domain.SCIENTIFIC,
+            version=self.deepseek_summary_tool.version, description="大模型总结", access_mode="candidate_write",
+            allowed_object_types=frozenset({"*"}),
+            allowed_roles=frozenset({"researcher", "data_manager", "admin"}), risk_level=RiskLevel.R1,
+            approval_required=False, max_results=500, timeout_seconds=60, audit_required=True, enabled=True,
+            implementation_ref="src.agents.tools.deepseek_summary_tool:DeepSeekSummaryTool",
+            permission_resource="EvidencePackage", permission_action="create",
+        )
+        # 🌟 新增：情报简报大模型工具定义
+        intel_brief_definition = ToolDefinition(
+            tool_id=self.intel_brief_tool.tool_id, name="DeepSeek 情报简报总结", domain=Domain.INTELLIGENCE,
+            version=self.intel_brief_tool.version, description="大模型写简报", access_mode="read",
+            allowed_object_types=frozenset({"*"}),
+            allowed_roles=frozenset({"analyst", "data_manager", "admin"}), risk_level=RiskLevel.R1,
+            approval_required=False, max_results=500, timeout_seconds=60, audit_required=True, enabled=True,
+            implementation_ref="src.agents.tools.intelligence_draft_tools:DeepSeekIntelBriefTool",
+            permission_resource="IntelligenceBriefDraft", permission_action="create",
+        )
         
-        # 🌟 将 i3_definition 加入注册列表
         self.tool_registry = ToolRegistry(
             version="0.3", 
-            tools=[scientific_definition, intelligence_definition, i2_definition, i3_definition, s2_definition]
+            tools=[
+                scientific_definition, intelligence_definition, i2_definition, i3_definition, 
+                s2_definition, echo_definition, summary_definition, intel_brief_definition
+            ]
         )
 
-        # 先初始化 audit_integrity_service，再给 result_review_service 使用
         self.timeline_service = AgentTimelineService(driver, database=database)
         self.audit_integrity_service = AuditIntegrityService(
             timeline_service=self.timeline_service,
@@ -217,10 +257,12 @@ class AgentRuntime:
         # 业务服务
         self.s1_service = ScientificS1Service(self)
         self.s2_service = ScientificS2Service(self)
+        self.s3_service = ScientificS3Service(self)
         self.i1_service = IntelligenceI1Service(self)
         self.i2_service = IntelligenceI2Service(self)
-        self.i3_service = IntelligenceI3Service(self) # 🌟 新增：I3 业务服务实例化
+        self.i3_service = IntelligenceI3Service(self)
         self.relation_service = RelationChangeService(driver=driver, audit_writer=self.audit_writer)
+        self.test_router_service = TestRouterService(self)
         self.schema_version = _schema_version()
 
 

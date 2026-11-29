@@ -135,9 +135,6 @@ def cb_render_table(all_users, current_page):
                 html.Button([html.I(className="bi bi-pencil-square me-1"), "编辑"], 
                             id={"type": "btn-edit-user", "index": r["username"]}, 
                             className="btn btn-sm btn-link text-decoration-none fw-bold p-0 me-3", style={"color": "var(--c-primary)"}),
-                html.Button([html.I(className="bi bi-person-badge me-1"), "分配"], 
-                            id={"type": "btn-assign-user", "index": r["username"]}, 
-                            className="btn btn-sm btn-link text-decoration-none fw-bold p-0 me-3", style={"color": "var(--c-secondary)"}),
                 html.Button([html.I(className="bi bi-trash me-1"), "删除"], 
                             id={"type": "btn-delete-user", "index": r["username"]}, 
                             className="btn btn-sm btn-link text-decoration-none fw-bold p-0", style={"color": "var(--c-danger)"}),
@@ -228,20 +225,18 @@ def cb_toggle_user_status(clicks, current_clicks):
     Output("um-form-pwd", "value"),
     Output("um-form-username", "disabled"),
     Input({"type": "btn-edit-user", "index": ALL}, "n_clicks"),
-    Input({"type": "btn-assign-user", "index": ALL}, "n_clicks"),
     Input("btn-um-new", "n_clicks"),
     prevent_initial_call=True,
 )
-def cb_handle_edit_assign(edit_clicks, assign_clicks, new_n):
+def cb_handle_user_form(edit_clicks, new_n):
     trigger = ctx.triggered_id
     if not trigger: return [no_update] * 10
 
     if trigger == "btn-um-new":
         return True, "新增用户", _get_roles(), False, None, "", "", None, "", False
 
-    if isinstance(trigger, dict) and trigger["type"] in ["btn-edit-user", "btn-assign-user"]:
-        triggered_vals = edit_clicks if trigger["type"] == "btn-edit-user" else assign_clicks
-        if not any(triggered_vals): return [no_update] * 10
+    if isinstance(trigger, dict) and trigger["type"] == "btn-edit-user":
+        if not any(edit_clicks): return [no_update] * 10
 
         username = trigger["index"]
         with get_driver().session() as s:
@@ -250,7 +245,7 @@ def cb_handle_edit_assign(edit_clicks, assign_clicks, new_n):
         
         name = res["name"] if res else ""
         current_role = role_res["rk"] if role_res else None
-        title = "编辑用户" if trigger["type"] == "btn-edit-user" else "分配角色"
+        title = "编辑用户与权限"
 
         return True, title, _get_roles(), True, username, username, name, current_role, "", True
 
