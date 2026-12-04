@@ -949,6 +949,7 @@ def _build_payload(task, rt=None, forced_model_id=None):
     if t == "SCI-S3-EXPERIMENT-COMPARISON": return {"phage_id": task.scope.get("phage_id", "")}
     if t == "INT-I1-PERIODIC-BRIEF-DRAFT": return {"pathogen_id": task.scope.get("pathogen_id", ""), "date_from": task.scope.get("date_from", ""), "date_to": task.scope.get("date_to", "")}
     if t == "INT-I3-CONFLICT-ANALYSIS": return {"pathogen_id": task.scope.get("pathogen_id", "")}
+    if t == "INT-I2-UNLINKED-PROGRAM": return {}
     
     if t == "TEST-ROUTER" and rt is not None:
         if forced_model_id:

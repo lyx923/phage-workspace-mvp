@@ -1,8 +1,9 @@
 # src/agents/core/intelligence_i2_service.py
-"""INT-I2 未关联项目检查固定模板。不调用 LLM。"""
+"""INT-I2 未关联项目检查（两步：查库 + 大模型总结）。"""
 from uuid import uuid4
 from .errors import AgentError, AgentErrorCode
 from .models import AgentPlan, AgentStep, Domain, PlanStatus, RiskLevel, StepType, TaskStatus
+
 
 class IntelligenceI2Service:
     def __init__(self, runtime) -> None:
@@ -13,7 +14,7 @@ class IntelligenceI2Service:
             task_type="INT-I2-UNLINKED-PROGRAM",
             domain=Domain.INTELLIGENCE,
             title="I2 未关联项目检查",
-            user_request="扫描所有未关联靶点病原体的研发项目，生成候选关系报告。",
+            user_request="扫描所有未关联靶点病原体的研发项目，生成候选关系报告与核对清单。",
             submitted_by=submitted_by,
             assigned_agent="intelligence-agent",
             risk_level=RiskLevel.R1,
@@ -29,7 +30,8 @@ class IntelligenceI2Service:
         )
 
         plan_id = f"PLAN-{uuid4().hex[:12].upper()}"
-        step = AgentStep(
+
+        step1 = AgentStep(
             step_id=f"STEP-{uuid4().hex[:12].upper()}",
             plan_id=plan_id, sequence=1, step_type=StepType.READ_DATA,
             name="扫描未关联项目",
@@ -39,11 +41,25 @@ class IntelligenceI2Service:
             input_references=[], expected_output_type="candidate_relation_report",
             risk_level=RiskLevel.R1, approval_required=False, can_retry=True,
         )
+
+        step2 = AgentStep(
+            step_id=f"STEP-{uuid4().hex[:12].upper()}",
+            plan_id=plan_id, sequence=2, step_type=StepType.SYNTHESIZE_RESULT,
+            name="生成风险与核对清单",
+            description="大模型分析未关联项目的潜在风险与核对建议",
+            tool_id="intelligence.deepseek_i2_summary",
+            tool_version="1.0.0",
+            input_references=["_prev_artifacts"], expected_output_type="final_report",
+            risk_level=RiskLevel.R1, approval_required=False, can_retry=True,
+        )
+
         plan = AgentPlan(
             plan_id=plan_id, task_id=task.task_id, version=1,
-            goal_summary="扫描并生成未关联靶点病原体的项目候选关系报告",
-            assumptions=[], open_questions=[], required_inputs=[], expected_artifacts=["candidate_relation_report"],
-            steps=[step], approval_required=True, generated_by="INT-I2-TEMPLATE", status=PlanStatus.VALIDATED,
+            goal_summary="扫描并生成未关联靶点病原体的项目候选关系报告，并给出核对清单",
+            assumptions=[], open_questions=[], required_inputs=[],
+            expected_artifacts=["candidate_relation_report", "final_report"],
+            steps=[step1, step2], approval_required=True,
+            generated_by="INT-I2-TEMPLATE", status=PlanStatus.VALIDATED,
         )
         self.runtime.task_service.attach_plan(task.task_id, plan=plan, actor_id="intelligence-agent")
         self.runtime.task_service.submit_plan_for_review(task.task_id, actor_id="intelligence-agent")
@@ -53,7 +69,7 @@ class IntelligenceI2Service:
         task = self.runtime.task_repository.get(task_id)
         if task is None or task.status != TaskStatus.APPROVED:
             raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "任务不在 APPROVED 状态")
-        
+
         plan = self.runtime.plan_repository.get(task.current_plan_id)
         snapshot = self.runtime.context_service.build_snapshot(
             context_snapshot_id=f"CTX-{uuid4().hex[:12].upper()}",

@@ -1,20 +1,5 @@
 # src/agents/core/model_input_contract.py
-"""模型输入契约（PRD 3.2 / 6.x）。
-
-每个受控工具对应一份 ModelInputContract，定义在调用工具（或后续真正接模型）前
-必须满足的字段级和来源级要求。
-
-当前实现范围（v0.8.1）：
-- 字段存在性、类型、正则、枚举、数值范围、长度
-- 日期字段 ISO 8601 校验 + 区间校验
-- 最少来源数量
-- 允许的 trust_level 集合
-
-不在本文件范围：
-- ModelInputSnapshot 持久化（schema 层已有约束，等 M1/M2 正式接入时引入）
-- 人工准入审批闭环（NEEDS_REVIEW 分支当前以 APPROVAL_REQUIRED 抛出，
-  后续由 ApprovalType.MODEL_ELIGIBILITY 承载）
-"""
+"""模型输入契约。"""
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -26,10 +11,10 @@ from .models import TrustLevel
 @dataclass(frozen=True)
 class FieldRule:
     name: str
-    type_: str                                  # "string" / "int" / "float" / "date"
+    type_: str
     required: bool = True
-    pattern: Optional[str] = None               # 仅 string 生效
-    enum_values: FrozenSet[str] = frozenset()   # 仅 string 生效
+    pattern: Optional[str] = None
+    enum_values: FrozenSet[str] = frozenset()
     min_value: Optional[float] = None
     max_value: Optional[float] = None
     min_length: Optional[int] = None
@@ -38,7 +23,6 @@ class FieldRule:
     description: str = ""
 
     def matches(self, value: Any) -> Tuple[bool, Optional[str]]:
-        """返回 (ok, error_message)。"""
         if value is None or (isinstance(value, str) and not value.strip()):
             if self.required:
                 return False, f"必填字段 {self.name} 缺失"
@@ -89,14 +73,11 @@ class ModelInputContract:
     required_fields: Tuple[FieldRule, ...]
     min_source_count: int = 0
     allowed_trust_levels: FrozenSet[TrustLevel] = frozenset()
-    # 若定义非空，则要求 date_from <= date_to
     date_range_fields: Tuple[str, str] = field(default_factory=tuple)
 
     def field_names(self) -> FrozenSet[str]:
         return frozenset(r.name for r in self.required_fields)
 
-
-# ── 契约定义 ─────────────────────────────────────────────
 
 _SCI_S1_CONTRACT = ModelInputContract(
     scenario_id="SCI-S1-BATCH-COMPLETENESS",
@@ -106,16 +87,12 @@ _SCI_S1_CONTRACT = ModelInputContract(
     description="实验批次完整性检查的输入契约（R0 只读）",
     required_fields=(
         FieldRule(
-            name="experiment_batch_id",
-            type_="string",
-            required=True,
-            min_length=1,
-            max_length=128,
+            name="experiment_batch_id", type_="string", required=True, min_length=1, max_length=128,
             pattern=r"^(BATCH-|TEST-BATCH-)[A-Za-z0-9_-]+$",
             description="实验批次 ID，形如 BATCH-YYYYMMDD-XXX",
         ),
     ),
-    min_source_count=0,   # R0 只读工具，不要求外部来源
+    min_source_count=0,
     allowed_trust_levels=frozenset(),
 )
 
@@ -127,24 +104,10 @@ _SCI_S2_CONTRACT = ModelInputContract(
     contract_version="s2-contract-0.1",
     description="证据包草稿的输入契约",
     required_fields=(
-        FieldRule(
-            name="phage_id",
-            type_="string",
-            required=True,
-            min_length=1,
-            max_length=128,
-            description="噬菌体唯一 ID（内部 id，不是展示名）",
-        ),
-        FieldRule(
-            name="host_strain_id",
-            type_="string",
-            required=True,
-            min_length=1,
-            max_length=128,
-            description="宿主菌株唯一 ID",
-        ),
+        FieldRule(name="phage_id", type_="string", required=True, min_length=1, max_length=128, description="噬菌体唯一 ID"),
+        FieldRule(name="host_strain_id", type_="string", required=True, min_length=1, max_length=128, description="宿主菌株唯一 ID"),
     ),
-    min_source_count=0,   # 草稿允许无来源，工具自身会产出 missing_evidence
+    min_source_count=0,
     allowed_trust_levels=frozenset(),
 )
 
@@ -156,26 +119,9 @@ _INT_I1_CONTRACT = ModelInputContract(
     contract_version="i1-contract-0.1",
     description="周期情报简报的输入契约",
     required_fields=(
-        FieldRule(
-            name="pathogen_id",
-            type_="string",
-            required=True,
-            min_length=1,
-            max_length=128,
-            description="病原体 ID",
-        ),
-        FieldRule(
-            name="date_from",
-            type_="date",
-            required=True,
-            description="起始日期 YYYY-MM-DD",
-        ),
-        FieldRule(
-            name="date_to",
-            type_="date",
-            required=True,
-            description="结束日期 YYYY-MM-DD",
-        ),
+        FieldRule(name="pathogen_id", type_="string", required=True, min_length=1, max_length=128, description="病原体 ID"),
+        FieldRule(name="date_from", type_="date", required=True, description="起始日期 YYYY-MM-DD"),
+        FieldRule(name="date_to", type_="date", required=True, description="结束日期 YYYY-MM-DD"),
     ),
     min_source_count=0,
     allowed_trust_levels=frozenset(),
@@ -200,22 +146,53 @@ _INT_I3_CONTRACT = ModelInputContract(
     contract_version="i3-contract-0.1",
     description="I3 冲突分析的输入契约",
     required_fields=(
-        FieldRule(
-            name="pathogen_id",
-            type_="string",
-            required=True,
-            min_length=1,
-            max_length=128,
-            description="病原体 ID",
-        ),
+        FieldRule(name="pathogen_id", type_="string", required=True, min_length=1, max_length=128, description="病原体 ID"),
     ),
+    min_source_count=0,
+    allowed_trust_levels=frozenset(),
+)
+
+_SCI_S3_COMPARE_CONTRACT = ModelInputContract(
+    scenario_id="SCI-S3-EXPERIMENT-COMPARISON",
+    tool_id="scientific.biofilm_compare",
+    tool_version="1.0.0",
+    contract_version="s3-compare-0.1",
+    description="生物膜实验对比的输入契约",
+    required_fields=(
+        FieldRule(name="phage_id", type_="string", required=True, min_length=1, max_length=128, description="噬菌体 ID"),
+    ),
+    min_source_count=0,
+    allowed_trust_levels=frozenset(),
+)
+
+_INT_I2_SUMMARY_CONTRACT = ModelInputContract(
+    scenario_id="INT-I2-AI-SUMMARY",
+    tool_id="intelligence.deepseek_i2_summary",
+    tool_version="1.0.0",
+    contract_version="i2-summary-0.1",
+    description="I2 总结契约",
+    required_fields=(),
+    min_source_count=0,
+    allowed_trust_levels=frozenset(),
+)
+
+_INT_I3_CONFLICT_CONTRACT = ModelInputContract(
+    scenario_id="INT-I3-AI-SUMMARY",
+    tool_id="intelligence.deepseek_i3_conflict",
+    tool_version="1.0.0",
+    contract_version="i3-conflict-0.1",
+    description="I3 总结契约",
+    required_fields=(),
     min_source_count=0,
     allowed_trust_levels=frozenset(),
 )
 
 _CONTRACTS: Dict[Tuple[str, str], ModelInputContract] = {
     (c.tool_id, c.tool_version): c
-    for c in (_SCI_S1_CONTRACT, _SCI_S2_CONTRACT, _INT_I1_CONTRACT, _INT_I2_CONTRACT, _INT_I3_CONTRACT)
+    for c in (
+        _SCI_S1_CONTRACT, _SCI_S2_CONTRACT, _INT_I1_CONTRACT, _INT_I2_CONTRACT,
+        _INT_I3_CONTRACT, _SCI_S3_COMPARE_CONTRACT, _INT_I2_SUMMARY_CONTRACT, _INT_I3_CONFLICT_CONTRACT
+    )
 }
 
 

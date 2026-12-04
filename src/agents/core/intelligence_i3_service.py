@@ -1,8 +1,9 @@
 # src/agents/core/intelligence_i3_service.py
-"""INT-I3 多来源冲突分析固定模板。不调用 LLM。"""
+"""INT-I3 多来源冲突分析（两步：查库比对 + 大模型总结）。"""
 from uuid import uuid4
 from .errors import AgentError, AgentErrorCode
 from .models import AgentPlan, AgentStep, Domain, PlanStatus, RiskLevel, StepType, TaskStatus
+
 
 class IntelligenceI3Service:
     def __init__(self, runtime) -> None:
@@ -16,7 +17,7 @@ class IntelligenceI3Service:
             task_type="INT-I3-CONFLICT-ANALYSIS",
             domain=Domain.INTELLIGENCE,
             title=f"冲突分析：{pathogen_id}",
-            user_request=f"对比 {pathogen_id} 相关的多来源情报，生成冲突候选报告。",
+            user_request=f"对比 {pathogen_id} 相关的多来源情报，生成冲突候选报告与深度分析。",
             submitted_by=submitted_by,
             assigned_agent="intelligence-agent",
             risk_level=RiskLevel.R1,
@@ -32,7 +33,8 @@ class IntelligenceI3Service:
         )
 
         plan_id = f"PLAN-{uuid4().hex[:12].upper()}"
-        step = AgentStep(
+
+        step1 = AgentStep(
             step_id=f"STEP-{uuid4().hex[:12].upper()}",
             plan_id=plan_id, sequence=1, step_type=StepType.VALIDATE_DATA,
             name="多来源冲突比对",
@@ -42,11 +44,25 @@ class IntelligenceI3Service:
             input_references=["pathogen_id"], expected_output_type="conflict_report",
             risk_level=RiskLevel.R1, approval_required=False, can_retry=True,
         )
+
+        step2 = AgentStep(
+            step_id=f"STEP-{uuid4().hex[:12].upper()}",
+            plan_id=plan_id, sequence=2, step_type=StepType.SYNTHESIZE_RESULT,
+            name="生成冲突分析报告",
+            description="大模型基于冲突数据生成深度报告",
+            tool_id="intelligence.deepseek_i3_conflict",
+            tool_version="1.0.0",
+            input_references=["_prev_artifacts"], expected_output_type="final_report",
+            risk_level=RiskLevel.R1, approval_required=False, can_retry=True,
+        )
+
         plan = AgentPlan(
             plan_id=plan_id, task_id=task.task_id, version=1,
-            goal_summary="生成冲突候选报告，不自动写入正式关系",
-            assumptions=[], open_questions=[], required_inputs=["pathogen_id"], expected_artifacts=["conflict_report"],
-            steps=[step], approval_required=True, generated_by="INT-I3-TEMPLATE", status=PlanStatus.VALIDATED,
+            goal_summary="生成冲突候选报告并进行大模型深度分析，不自动写入正式关系",
+            assumptions=[], open_questions=[], required_inputs=["pathogen_id"],
+            expected_artifacts=["conflict_report", "final_report"],
+            steps=[step1, step2], approval_required=True,
+            generated_by="INT-I3-TEMPLATE", status=PlanStatus.VALIDATED,
         )
         self.runtime.task_service.attach_plan(task.task_id, plan=plan, actor_id="intelligence-agent")
         self.runtime.task_service.submit_plan_for_review(task.task_id, actor_id="intelligence-agent")
@@ -56,7 +72,7 @@ class IntelligenceI3Service:
         task = self.runtime.task_repository.get(task_id)
         if task is None or task.status != TaskStatus.APPROVED:
             raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "任务不在 APPROVED 状态")
-        
+
         plan = self.runtime.plan_repository.get(task.current_plan_id)
         snapshot = self.runtime.context_service.build_snapshot(
             context_snapshot_id=f"CTX-{uuid4().hex[:12].upper()}",
