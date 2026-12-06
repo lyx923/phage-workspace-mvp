@@ -40,6 +40,7 @@ BREADCRUMB_MAP = {
     "/ci/intelligence-board": [("情报域", None), ("情报概览", None)],
     "/ci/programs": [("情报域", None), ("开发项目", None)],
     "/ci/events": [("情报域", None), ("情报事件", None)],
+    "/ci/organizations": [("情报域", None), ("组织管理", None)], # ★ 新增
     "/ci/strategies": [("情报域", None), ("工程策略", None)],
     "/ci/tech-assessment": [("情报域", None), ("技术评估", None)],
     "/ci/decision-records": [("情报域", None), ("决策记录", None)],
@@ -323,34 +324,25 @@ def cb_sync_user_display(_pathname):
 # 后台定时任务：审批到期扫描 (Approval Expiry Worker)
 # ============================================================
 def _approval_expiry_worker():
-    # 等待应用初始化完成，避免抢占资源
     time.sleep(15)
     while True:
         try:
             from src.agents.core import get_agent_runtime
-            # 必须确保环境变量有 AGENT_VALIDATION_ENABLED=true，否则会报错，故包在 try 里
             rt = get_agent_runtime()
             with rt.driver.session() as s:
-                # 全局扫描所有处于 ACTIVE 状态的审批单
                 records = s.run("MATCH (a:AgentApproval {status: 'ACTIVE'}) RETURN a.approval_id AS aid")
                 for r in records:
                     try:
-                        # 内部会自动判断是否过期，若过期则更新状态并写入 AuditEvent
                         rt.approval_expiry_service.expire_if_needed(r["aid"])
                     except Exception as e:
                         print(f"[定时器] 审批 {r['aid']} 过期处理失败: {e}")
         except Exception as e:
             print(f"[定时器] 审批过期扫描异常: {e}")
-        
-        # 每小时（3600秒）扫描一次
         time.sleep(3600)
 
-# 防重载机制：如果开启 Debug 模式，Flask 会启动主进程和子进程，只让子进程启动定时器
 if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not Config.DEBUG_MODE:
     _expiry_thread = threading.Thread(target=_approval_expiry_worker, daemon=True)
     _expiry_thread.start()
-# ============================================================
-
 
 if __name__ == "__main__":
     app.run(debug=Config.DEBUG_MODE, host=Config.HOST, port=Config.PORT)

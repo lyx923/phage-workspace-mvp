@@ -3,7 +3,6 @@ from dash import html, Input, Output, callback
 from flask import session
 from config import get_driver
 
-# 左侧菜单结构，已与“角色管理”的权限树完全对齐
 SIDEBAR_STRUCTURE = [
     {"section": "Agent 域", "items": [
         ("bi bi-robot", "任务中心", "/agent/task-center", "AgentTask:read"),
@@ -21,6 +20,7 @@ SIDEBAR_STRUCTURE = [
         ("bi bi-bar-chart-line", "情报概览", "/ci/intelligence-board", "IntelligenceOverview:read"),
         ("bi bi-building", "开发项目", "/ci/programs", "DevelopmentProgram:read"),
         ("bi bi-broadcast", "情报事件", "/ci/events", "IntelligenceEvent:read"),
+        ("bi bi-diagram-2", "组织管理", "/ci/organizations", "Organization:read"), # ★ 新增
         ("bi bi-cpu", "工程策略", "/ci/strategies", "EngineeringStrategy:read"),
         ("bi bi-graph-up-arrow", "技术评估", "/ci/tech-assessment", "TechnologyAssessment:read"),
         ("bi bi-file-earmark-check","决策记录", "/ci/decision-records", "DecisionRecord:read"),
@@ -73,7 +73,6 @@ def render_sidebar(pathname):
     for group in SIDEBAR_STRUCTURE:
         allowed_items = []
         for icon_cls, label, href, perm in group["items"]:
-            # 只要拥有对应权限，或者拥有超级管理员权限，就可以看到该菜单
             if is_admin or perm in perms:
                 allowed_items.append((icon_cls, label, href))
 

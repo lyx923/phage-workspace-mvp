@@ -66,6 +66,10 @@ PERMISSION_TREE = {
             "menu": ("IntelligenceEvent:read", "情报事件"),
             "buttons": [("IntelligenceEvent:create", "录入/抓取"), ("IntelligenceEvent:review", "确认事实")]
         },
+        "组织管理": { # ★ 新增
+            "menu": ("Organization:read", "组织管理"),
+            "buttons": [("Organization:write", "新增/编辑"), ("Organization:delete", "删除")]
+        },
         "工程策略": {
             "menu": ("EngineeringStrategy:read", "工程策略"),
             "buttons": [("EngineeringStrategy:write", "录入/编辑")]
@@ -121,7 +125,6 @@ PERMISSION_TREE = {
     }
 }
 
-# ★ 辅助：维护一个扁平的 menu_key 列表，顺序与生成组件时的顺序完全一致
 FLAT_MENU_KEYS = []
 for domain_name, pages in PERMISSION_TREE.items():
     for page_name, page_data in pages.items():
@@ -462,13 +465,11 @@ def cb_save_perms(save_n, cancel_n, role_key, menu_values, button_values):
     
     selected_perms = set()
     
-    # 1. 处理菜单权限：利用扁平列表顺序完全一致的特点
     if menu_values:
         for i, val in enumerate(menu_values):
             if val is True and i < len(FLAT_MENU_KEYS):
                 selected_perms.add(FLAT_MENU_KEYS[i])
                 
-    # 2. 处理按钮权限
     if button_values:
         for val_list in button_values:
             if val_list: 
