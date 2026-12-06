@@ -45,7 +45,7 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, FrozenSet[PermissionKey]] = {
             ("AgentTask", "read"),
             ("AgentTask", "cancel_own"),
             ("AgentResult", "read"),
-            ("EvidencePackage", "create"), # 🌟 新增：允许发起 SCI-S2 证据包任务
+            ("EvidencePackage", "create"),
         }
     ),
     "clinician": frozenset(
@@ -75,7 +75,6 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, FrozenSet[PermissionKey]] = {
             ("AgentTask", "read"),
             ("AgentTask", "cancel_own"),
             ("AgentResult", "read"),
-            # ★ 新增：允许发起情报简报任务
             ("IntelligenceBriefDraft", "create"),
         }
     ),
@@ -96,12 +95,15 @@ DEFAULT_ROLE_PERMISSIONS: Dict[str, FrozenSet[PermissionKey]] = {
             ("AuditEvent", "read"),
             ("AgentTask", "create"),
             ("AgentTask", "read"),
+            ("AgentTask", "cancel_own"),
+            # ★ v0.8.5：与 task_center 前端 _has_perm("AgentTask:approve"/"cancel") 对齐
+            ("AgentTask", "approve"),
+            ("AgentTask", "cancel"),
             ("AgentResult", "read"),
             ("AgentPlan", "approve"),
             ("AgentResult", "approve"),
-            # ★ 新增：允许发起情报简报任务
             ("IntelligenceBriefDraft", "create"),
-            ("EvidencePackage", "create"), # 🌟 新增：允许发起 SCI-S2 证据包任务
+            ("EvidencePackage", "create"),
         }
     ),
     "admin": frozenset({("*", "*")}),
@@ -124,7 +126,7 @@ DEFAULT_AGENT_PROFILES: Dict[str, AgentPermissionProfile] = {
                 ("SourceArtifact", "read"),
                 ("Review", "read"),
                 ("AuditEvent", "read"),
-                ("EvidencePackage", "create"), # 🌟 新增：允许科学 Agent 生成证据包
+                ("EvidencePackage", "create"),
             }
         ),
     ),
@@ -146,7 +148,6 @@ DEFAULT_AGENT_PROFILES: Dict[str, AgentPermissionProfile] = {
                 ("SourceArtifact", "read"),
                 ("Review", "read"),
                 ("AuditEvent", "read"),
-                # ★ 新增：允许生成简报
                 ("IntelligenceBriefDraft", "create"),
             }
         ),
@@ -156,7 +157,7 @@ DEFAULT_AGENT_PROFILES: Dict[str, AgentPermissionProfile] = {
 
 def build_default_policy() -> PermissionPolicy:
     return PermissionPolicy(
-        version="agent-permission-policy-0.1",
+        version="agent-permission-policy-0.2",  # ★ v0.8.5 升级
         role_permissions=DEFAULT_ROLE_PERMISSIONS,
         agent_profiles=DEFAULT_AGENT_PROFILES,
         approval_required=frozenset(

@@ -69,8 +69,8 @@ class IntelligenceI1Service:
         )
 
         plan_id = f"PLAN-{uuid4().hex[:12].upper()}"
-        
-        # 🌟 步骤 1：查数据
+
+        # 步骤 1：查数据 + 规则版简报草稿（工具实际产物类型：intelligence_brief_draft）
         step1 = AgentStep(
             step_id=f"STEP-{uuid4().hex[:12].upper()}",
             plan_id=plan_id,
@@ -81,13 +81,14 @@ class IntelligenceI1Service:
             tool_id="intelligence.periodic_brief",
             tool_version=self.runtime.i1_brief_tool.version,
             input_references=["pathogen_id", "date_from", "date_to"],
-            expected_output_type="query_result",  # 临时产物类型
+            # ★ 与 PeriodicIntelligenceBriefTool 的 artifact_type 一致
+            expected_output_type="intelligence_brief_draft",
             risk_level=RiskLevel.R1,
             approval_required=False,
             can_retry=True,
         )
-        
-        # 🌟 步骤 2：大模型写简报
+
+        # 步骤 2：大模型基于步骤 1 数据精炼简报
         step2 = AgentStep(
             step_id=f"STEP-{uuid4().hex[:12].upper()}",
             plan_id=plan_id,
@@ -103,7 +104,7 @@ class IntelligenceI1Service:
             approval_required=False,
             can_retry=True,
         )
-        
+
         plan = AgentPlan(
             plan_id=plan_id,
             task_id=task.task_id,
@@ -115,7 +116,7 @@ class IntelligenceI1Service:
             assumptions=[],
             open_questions=[],
             required_inputs=["pathogen_id", "date_from", "date_to"],
-            expected_artifacts=["query_result", "intelligence_brief_draft"],
+            expected_artifacts=["intelligence_brief_draft"],
             steps=[step1, step2],
             approval_required=True,
             generated_by="INT-I1-TEMPLATE",

@@ -4,12 +4,12 @@
 审批必须绑定具体任务、计划或产物版本。
 Agent 不能作为正式审批人。
 
-修复记录（v0.8.1）：
-- decide 增加 Agent 自批双重拦截：
-    1) requested_by 为 Agent 身份时，decided_by_role 必须为人类角色；
-    2) decided_by 本身像 Agent ID（前缀或后缀）时直接拒绝。
-  旧逻辑 `decided_by == requested_by` 只拦截同一个人自批，
-  无法阻止 Agent 发起的审批被另一个 Agent 身份"批准"。
+v0.8.1 修复：
+- decide 增加 Agent 自批双重拦截
+
+v0.8.6 变更：
+- _looks_like_agent 引入已知 agent 白名单（与 permission_service.DEFAULT_AGENT_PROFILES 保持一致）
+- consume 检查过期，过期审批拒绝消费并落 EXPIRED 状态
 """
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -27,10 +27,22 @@ from .repositories import AgentApprovalRepository
 
 
 # ── Agent 身份识别（用于自批阻断）─────────────────────────
+# ★ v0.8.6：已知 agent 白名单（与 permission_service.DEFAULT_AGENT_PROFILES 保持一致）
+_KNOWN_AGENT_IDS = frozenset({
+    "scientific-agent",
+    "intelligence-agent",
+    "orchestrator",
+    "scientific_agent",
+    "intelligence_agent",
+})
+
 _AGENT_ID_PREFIXES = (
     "SCIENTIFIC_AGENT",
     "INTELLIGENCE_AGENT",
     "ORCHESTRATOR",
+    "AGENT_",
+    "AGENT-",
+    "AGENT:",
 )
 _AGENT_ID_SUFFIXES = ("_AGENT", "-AGENT", ":AGENT")
 _HUMAN_APPROVER_ROLES = frozenset(
@@ -41,13 +53,19 @@ _HUMAN_APPROVER_ROLES = frozenset(
 def _looks_like_agent(actor_id: Optional[str]) -> bool:
     """粗粒度判定一个 actor_id 是否代表 Agent（非人类）。
 
-    不依赖后端白名单，仅做形态判断：
-    - 以 SCIENTIFIC_AGENT / INTELLIGENCE_AGENT / ORCHESTRATOR 开头
-    - 或以 _AGENT / -AGENT / :AGENT 结尾
+    三层判断：
+    1. 已知 agent 白名单（精确匹配，小写归一）
+    2. 前缀判断（含 AGENT_ / AGENT- / AGENT: 以防新命名）
+    3. 后缀判断（_AGENT / -AGENT / :AGENT）
     """
     if not actor_id:
         return False
-    upper = str(actor_id).upper()
+    s = str(actor_id).strip()
+    if not s:
+        return False
+    if s.lower() in _KNOWN_AGENT_IDS:
+        return True
+    upper = s.upper()
     if upper.startswith(_AGENT_ID_PREFIXES):
         return True
     if upper.endswith(_AGENT_ID_SUFFIXES):
@@ -118,7 +136,6 @@ class ApprovalService:
         expires_at: Optional[str] = None,
         correlation_id: Optional[str] = None,
     ) -> AgentApproval:
-        # 提交时如未给 expires_at 则不检查；给了就必须合法
         _parse_datetime(expires_at)
 
         approval = AgentApproval(
@@ -249,9 +266,7 @@ class ApprovalService:
                 },
             )
 
-        # ★★★ 新增：Agent 自批双重拦截（PRD 3.2 验证条件 4）★★★
-        #
-        # 拦截 1：发起方是 Agent → 审批方必须是人类角色
+        # ── Agent 自批双重拦截 ──
         if _looks_like_agent(approval.requested_by):
             if decided_by_role not in _HUMAN_APPROVER_ROLES:
                 raise AgentError(
@@ -265,7 +280,6 @@ class ApprovalService:
                     },
                 )
 
-        # 拦截 2：审批人自身像 Agent → 直接拒绝（防伪造 role 的 Agent）
         if _looks_like_agent(decided_by):
             raise AgentError(
                 AgentErrorCode.PERMISSION_DENIED,
@@ -276,7 +290,6 @@ class ApprovalService:
                     "decided_by_role": decided_by_role,
                 },
             )
-        # ★★★ 拦截结束 ★★★
 
         if decided_by == approval.requested_by:
             raise AgentError(
@@ -393,8 +406,9 @@ class ApprovalService:
     ) -> AgentApproval:
         """将审批标记为 USED，防止重复消费。
 
-        ⚠️ 若你的原 consume 实现与此不同（例如先 check is_valid_approval），
-        请保留你自己的实现 —— 本方法不是 Step 3B 的必要改动。
+        v0.8.5：
+        - 消费前检查 expires_at，过期审批不能消费
+        - 过期时自动落 EXPIRED 状态 + 写审计
         """
         approval = self.repository.get(approval_id)
         if approval is None:
@@ -403,6 +417,41 @@ class ApprovalService:
                 f"审批不存在: {approval_id}",
                 correlation_id=correlation_id,
             )
+
+        # ★ 过期审批拒绝消费
+        if _is_expired(approval.expires_at):
+            expired = replace(
+                approval,
+                decision=ApprovalDecision.EXPIRED,
+                status=ApprovalStatus.EXPIRED,
+                decided_at=_utc_now_iso(),
+                comment="审批已过期（consume 时检测）",
+            )
+            try:
+                self.repository.save(expired)
+            except Exception:
+                pass
+            self.audit_writer(
+                action_type="AGENT_APPROVAL_EXPIRE",
+                object_type="AgentApproval",
+                object_id=approval.approval_id,
+                actor_id="system",
+                correlation_id=correlation_id,
+                task_id=approval.task_id,
+                delta={
+                    "status": {
+                        "before": ApprovalStatus.ACTIVE.value,
+                        "after": ApprovalStatus.EXPIRED.value,
+                    }
+                },
+                reason="审批超过有效期，拒绝消费",
+            )
+            raise AgentError(
+                AgentErrorCode.APPROVAL_EXPIRED,
+                "审批已过期，无法消费",
+                correlation_id=correlation_id,
+            )
+
         if approval.status != ApprovalStatus.ACTIVE:
             raise AgentError(
                 AgentErrorCode.APPROVAL_EXPIRED,
@@ -410,6 +459,7 @@ class ApprovalService:
                 correlation_id=correlation_id,
                 details={"approval_id": approval_id, "status": approval.status.value},
             )
+
         updated = replace(approval, status=ApprovalStatus.USED)
         saved = self.repository.save(updated)
         self.audit_writer(

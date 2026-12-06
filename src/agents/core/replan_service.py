@@ -1,8 +1,11 @@
 # src/agents/core/replan_service.py
 """Agent 重规划服务。
 
-从 NEEDS_REVISION 生成新版本计划；旧 ContextSnapshot 在下次 validate 时
-会因为 plan_version 不匹配自动失效，无需显式标记 INVALIDATED。
+从 NEEDS_REVISION / FAILED 生成新版本计划，并自动把任务推到 PLAN_REVIEW。
+
+v0.8.6 变更：
+- create_revised_plan 内部自动调用 submit_plan_for_review，避免任务卡在 PLANNING
+- 支持 FAILED → NEEDS_REVISION → PLANNING 的两跳（依赖 state_machine v0.8.5）
 """
 from dataclasses import replace
 from typing import Callable
@@ -41,14 +44,15 @@ class AgentReplanService:
         *,
         revision_comment: str,
         generated_by: str,
+        auto_submit: bool = True,
     ) -> AgentPlan:
         task = self.task_repository.get(task_id)
         if task is None:
             raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "任务不存在")
-        if task.status != TaskStatus.NEEDS_REVISION:
+        if task.status not in {TaskStatus.NEEDS_REVISION, TaskStatus.FAILED}:
             raise AgentError(
                 AgentErrorCode.REPLAN_REQUIRED,
-                "任务当前不在待修订状态",
+                "任务当前不在待修订或失败状态",
                 correlation_id=task.correlation_id,
             )
         if not task.current_plan_id:
@@ -102,6 +106,17 @@ class AgentReplanService:
         task.current_plan_version = revised.version
         task.context_snapshot_id = None
         self.task_repository.save(task)
+
+        # FAILED 场景：先归到 NEEDS_REVISION
+        if task.status == TaskStatus.FAILED:
+            self.task_service.transition_task(
+                task.task_id,
+                expected_status=TaskStatus.FAILED,
+                target_status=TaskStatus.NEEDS_REVISION,
+                actor_id=generated_by,
+                reason="对失败任务请求重规划",
+            )
+
         self.task_service.transition_task(
             task.task_id,
             expected_status=TaskStatus.NEEDS_REVISION,
@@ -126,4 +141,11 @@ class AgentReplanService:
             },
             reason=revision_comment,
         )
+
+        # ★ v0.8.6：内部自动提交，避免任务卡在 PLANNING
+        if auto_submit:
+            self.task_service.submit_plan_for_review(
+                task.task_id, actor_id=generated_by
+            )
+
         return revised

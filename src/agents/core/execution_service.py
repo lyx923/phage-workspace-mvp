@@ -1,8 +1,8 @@
 # src/agents/core/execution_service.py
 """受控 Agent 最小执行器。"""
-import time
 import json
 import hashlib
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Callable, Dict, Optional
@@ -15,6 +15,7 @@ from .model_admission_service import ModelAdmissionService
 from .models import (
     AgentArtifact,
     AgentToolCall,
+    ArtifactStatus,
     ArtifactType,
     Domain,
     PermissionRequest,
@@ -182,39 +183,48 @@ class AgentExecutionService:
             domain=task.domain, current_tool_registry_version=self.tool_registry.version,
         )
 
-        # 🌟 新增：多步骤自动上下文注入
+        # 多步骤自动上下文注入：只取当前有效（未被 SUPERSEDED / CANCELLED）的产物，
+        # 且同一 artifact_family 只保留最高 version（避免 v1 和 v2 同时注入）。
         if step.sequence > 1:
             all_steps = self.step_repository.list_for_plan(plan.plan_id)
-            prev_steps = [s for s in all_steps if s.sequence < step.sequence and s.status == StepStatus.COMPLETED]
-            prev_artifacts = []
-            for ps in prev_steps:
-                arts = self.artifact_repository.list_for_task(task.task_id)
-                for a in arts:
-                    if a.step_id == ps.step_id:
-                        prev_artifacts.append(a.content)
-            if prev_artifacts:
+            prev_steps = [
+                s for s in all_steps
+                if s.sequence < step.sequence and s.status == StepStatus.COMPLETED
+            ]
+            prev_step_ids = {s.step_id for s in prev_steps}
+            excluded_status = {ArtifactStatus.SUPERSEDED, ArtifactStatus.CANCELLED}
+            latest_by_family = {}
+            for a in self.artifact_repository.list_for_task(task.task_id):
+                if a.step_id not in prev_step_ids:
+                    continue
+                if a.status in excluded_status:
+                    continue
+                existing = latest_by_family.get(a.artifact_family_id)
+                if existing is None or a.version > existing.version:
+                    latest_by_family[a.artifact_family_id] = a
+            if latest_by_family:
                 payload = dict(payload)
-                payload["_prev_artifacts"] = prev_artifacts
+                payload["_prev_artifacts"] = [a.content for a in latest_by_family.values()]
 
-        admission = self.admission_service.require(
+        # 模型准入评估：无论 ELIGIBLE / INELIGIBLE 都写入评估记录
+        admission = self.admission_service.evaluate(
             tool_id=step.tool_id,
             tool_version=planned_tool_version,
             payload=payload,
             context_snapshot=snapshot,
-            correlation_id=task.correlation_id,
         )
 
-        # 🌟 新增：PRD 12.7 & 12.8 持久化准入评估与不可变输入快照
         assessment_id = f"ASSESS-{uuid4().hex[:12].upper()}"
         snapshot_id = f"SNAP-{uuid4().hex[:12].upper()}"
-        
+
         payload_str = json.dumps(payload, sort_keys=True, default=str)
         payload_hash = hashlib.sha256(payload_str.encode()).hexdigest()
-        
+
         driver = getattr(self.task_repository, "driver", None)
         if driver:
             with driver.session() as s:
-                s.run("""
+                s.run(
+                    """
                     MATCH (t:AgentTask {task_id: $task_id})
                     CREATE (a:ModelEligibilityAssessment {
                         assessment_id: $assessment_id,
@@ -238,24 +248,26 @@ class AgentExecutionService:
                     })
                     CREATE (t)-[:HAS_ELIGIBILITY_ASSESSMENT]->(a)
                     CREATE (a)-[:HAS_INPUT_SNAPSHOT]->(snap)
-                """, 
-                task_id=task.task_id,
-                assessment_id=assessment_id,
-                model_id=step.tool_id,
-                model_version=planned_tool_version,
-                eligibility_status=admission.outcome.value,
-                blocking_reasons=json.dumps([v.message for v in admission.violations], ensure_ascii=False),
-                warnings=json.dumps([], ensure_ascii=False),
-                assessed_at=admission.evaluated_at,
-                assessed_by=task.assigned_agent,
-                context_snapshot_id=snapshot.context_snapshot_id,
-                snapshot_id=snapshot_id,
-                schema_version=snapshot.schema_version,
-                input_hash=payload_hash,
-                created_at=_utc_now_iso(),
-                created_by=task.assigned_agent
+                    """,
+                    task_id=task.task_id,
+                    assessment_id=assessment_id,
+                    model_id=step.tool_id,
+                    model_version=planned_tool_version,
+                    eligibility_status=admission.outcome.value,
+                    blocking_reasons=json.dumps(
+                        [v.message for v in admission.violations], ensure_ascii=False
+                    ),
+                    warnings=json.dumps([], ensure_ascii=False),
+                    assessed_at=admission.evaluated_at,
+                    assessed_by=task.assigned_agent,
+                    context_snapshot_id=snapshot.context_snapshot_id,
+                    snapshot_id=snapshot_id,
+                    schema_version=snapshot.schema_version,
+                    input_hash=payload_hash,
+                    created_at=_utc_now_iso(),
+                    created_by=task.assigned_agent,
                 )
-            
+
             self.audit_writer(
                 action_type="MODEL_ELIGIBILITY_ASSESS",
                 object_type="ModelEligibilityAssessment",
@@ -265,8 +277,11 @@ class AgentExecutionService:
                 domain=task.domain.value,
                 task_id=task.task_id,
                 step_id=step.step_id,
-                delta={"status": admission.outcome.value, "violations": [v.to_dict() for v in admission.violations]},
-                reason="模型输入契约校验与准入评估"
+                delta={
+                    "status": admission.outcome.value,
+                    "violations": [v.to_dict() for v in admission.violations],
+                },
+                reason="模型输入契约校验与准入评估",
             )
             self.audit_writer(
                 action_type="MODEL_INPUT_SNAPSHOT_CREATE",
@@ -278,16 +293,30 @@ class AgentExecutionService:
                 task_id=task.task_id,
                 step_id=step.step_id,
                 delta={"input_hash": payload_hash},
-                reason="生成不可变模型输入快照"
+                reason="生成不可变模型输入快照",
+            )
+
+        # INELIGIBLE：评估已落库，现在抛错阻断执行
+        if not admission.allowed:
+            raise AgentError(
+                AgentErrorCode.MODEL_INELIGIBLE,
+                "模型输入契约未通过",
+                correlation_id=task.correlation_id,
+                details=admission.to_dict(),
             )
 
         executing_step = replace(step, status=StepStatus.EXECUTING, started_at=_utc_now_iso())
         executing_step = self.step_repository.save(executing_step)
 
         self.audit_writer(
-            action_type="AGENT_STEP_START", object_type="AgentStep", object_id=step.step_id,
-            actor_id=task.assigned_agent, correlation_id=task.correlation_id, domain=task.domain.value,
-            task_id=task.task_id, step_id=step.step_id,
+            action_type="AGENT_STEP_START",
+            object_type="AgentStep",
+            object_id=step.step_id,
+            actor_id=task.assigned_agent,
+            correlation_id=task.correlation_id,
+            domain=task.domain.value,
+            task_id=task.task_id,
+            step_id=step.step_id,
             delta={
                 "tool_id": step.tool_id,
                 "tool_version": planned_tool_version,
@@ -298,46 +327,63 @@ class AgentExecutionService:
         )
 
         context = ToolExecutionContext(
-            task_id=task.task_id, step_id=step.step_id, user_id=user_id, user_role=user_role,
-            agent_id=task.assigned_agent, domain=task.domain.value, permission_scope=snapshot.permission_scope,
-            context_snapshot_id=snapshot.context_snapshot_id, correlation_id=task.correlation_id,
+            task_id=task.task_id,
+            step_id=step.step_id,
+            user_id=user_id,
+            user_role=user_role,
+            agent_id=task.assigned_agent,
+            domain=task.domain.value,
+            permission_scope=snapshot.permission_scope,
+            context_snapshot_id=snapshot.context_snapshot_id,
+            correlation_id=task.correlation_id,
             schema_version=snapshot.schema_version,
         )
 
-        tool_call = self.tool_call_repository.create(AgentToolCall(
-            tool_call_id=f"TC-{uuid4().hex[:12].upper()}",
-            task_id=task.task_id,
-            step_id=step.step_id,
-            tool_id=step.tool_id,
-            tool_version=planned_tool_version,
-            requested_by_agent=task.assigned_agent,
-            effective_actor=user_id,
-            input_snapshot=_summarize_payload(payload),
-            permission_decision_id=f"PERM:{permission.policy_version}",
-            policy_decision_id=None,
-            execution_status=ToolCallStatus.STARTED,
-            output_reference=None,
-            error_reference=None,
-            context_snapshot_id=snapshot.context_snapshot_id,
-            started_at=_utc_now_iso(),
-        ))
-
         start_ts = time.monotonic()
+        tool_call = None
         try:
+            tool_call = self.tool_call_repository.create(AgentToolCall(
+                tool_call_id=f"TC-{uuid4().hex[:12].upper()}",
+                task_id=task.task_id,
+                step_id=step.step_id,
+                tool_id=step.tool_id,
+                tool_version=planned_tool_version,
+                requested_by_agent=task.assigned_agent,
+                effective_actor=user_id,
+                input_snapshot=_summarize_payload(payload),
+                permission_decision_id=f"PERM:{permission.policy_version}",
+                policy_decision_id=None,
+                execution_status=ToolCallStatus.STARTED,
+                output_reference=None,
+                error_reference=None,
+                context_snapshot_id=snapshot.context_snapshot_id,
+                started_at=_utc_now_iso(),
+            ))
+
             tool.validate_input(payload)
             result = tool.execute(payload, context)
             latency_ms = int((time.monotonic() - start_ts) * 1000)
 
             artifact_type = _ARTIFACT_TYPE_MAP.get(result.artifact_type or "")
             if artifact_type is None:
-                raise AgentError(AgentErrorCode.TOOL_OUTPUT_INVALID, f"工具返回了未允许的 Artifact 类型: {result.artifact_type}", correlation_id=task.correlation_id)
+                raise AgentError(
+                    AgentErrorCode.TOOL_OUTPUT_INVALID,
+                    f"工具返回了未允许的 Artifact 类型: {result.artifact_type}",
+                    correlation_id=task.correlation_id,
+                )
 
             artifact = self.artifact_service.create(
-                task_id=task.task_id, step_id=step.step_id, artifact_type=artifact_type,
-                content=result.data or {}, created_by=task.assigned_agent,
-                schema_version=snapshot.schema_version, context_snapshot_id=snapshot.context_snapshot_id,
-                source_references=result.source_references, correlation_id=task.correlation_id,
-                domain=task.domain.value, supersedes_artifact_id=supersedes_artifact_id,
+                task_id=task.task_id,
+                step_id=step.step_id,
+                artifact_type=artifact_type,
+                content=result.data or {},
+                created_by=task.assigned_agent,
+                schema_version=snapshot.schema_version,
+                context_snapshot_id=snapshot.context_snapshot_id,
+                source_references=result.source_references,
+                correlation_id=task.correlation_id,
+                domain=task.domain.value,
+                supersedes_artifact_id=supersedes_artifact_id,
             )
 
             try:
@@ -351,49 +397,90 @@ class AgentExecutionService:
             except Exception:
                 pass
 
-            completed_step = replace(executing_step, status=StepStatus.COMPLETED, completed_at=_utc_now_iso())
+            completed_step = replace(
+                executing_step, status=StepStatus.COMPLETED, completed_at=_utc_now_iso()
+            )
             self.step_repository.save(completed_step)
 
             self.audit_writer(
-                action_type="AGENT_STEP_COMPLETE", object_type="AgentStep", object_id=step.step_id,
-                actor_id=task.assigned_agent, correlation_id=task.correlation_id, domain=task.domain.value,
-                task_id=task.task_id, step_id=step.step_id,
-                delta={"artifact_id": artifact.artifact_id, "tool_status": result.status, "warnings": result.warnings},
+                action_type="AGENT_STEP_COMPLETE",
+                object_type="AgentStep",
+                object_id=step.step_id,
+                actor_id=task.assigned_agent,
+                correlation_id=task.correlation_id,
+                domain=task.domain.value,
+                task_id=task.task_id,
+                step_id=step.step_id,
+                delta={
+                    "artifact_id": artifact.artifact_id,
+                    "tool_status": result.status,
+                    "warnings": result.warnings,
+                },
                 reason="Agent 步骤执行完成",
             )
 
             if self.task_service is not None:
-                other_steps = [s for s in self.step_repository.list_for_plan(plan.plan_id) if s.step_id != step.step_id]
-                all_others_done = all(s.status in {StepStatus.COMPLETED, StepStatus.SKIPPED} for s in other_steps)
+                other_steps = [
+                    s for s in self.step_repository.list_for_plan(plan.plan_id)
+                    if s.step_id != step.step_id
+                ]
+                all_others_done = all(
+                    s.status in {StepStatus.COMPLETED, StepStatus.SKIPPED}
+                    for s in other_steps
+                )
                 if all_others_done:
                     try:
-                        self.artifact_service.submit_for_review(artifact.artifact_id, actor_id=task.assigned_agent, correlation_id=task.correlation_id, domain=task.domain.value)
-                        self.task_service.transition_task(task.task_id, expected_status=TaskStatus.EXECUTING, target_status=TaskStatus.RESULT_REVIEW, actor_id=task.assigned_agent, reason="当前计划全部步骤完成，提交结果审核")
+                        self.artifact_service.submit_for_review(
+                            artifact.artifact_id,
+                            actor_id=task.assigned_agent,
+                            correlation_id=task.correlation_id,
+                            domain=task.domain.value,
+                        )
+                        self.task_service.transition_task(
+                            task.task_id,
+                            expected_status=TaskStatus.EXECUTING,
+                            target_status=TaskStatus.RESULT_REVIEW,
+                            actor_id=task.assigned_agent,
+                            reason="当前计划全部步骤完成，提交结果审核",
+                        )
                     except Exception as submit_err:
                         self.audit_writer(
-                            action_type="AGENT_STEP_FAIL", object_type="AgentStep", object_id=step.step_id,
-                            actor_id=task.assigned_agent, correlation_id=task.correlation_id, domain=task.domain.value,
-                            task_id=task.task_id, step_id=step.step_id, delta={"error": str(submit_err), "phase": "auto_submit"}, reason="自动送审失败",
+                            action_type="AGENT_STEP_FAIL",
+                            object_type="AgentStep",
+                            object_id=step.step_id,
+                            actor_id=task.assigned_agent,
+                            correlation_id=task.correlation_id,
+                            domain=task.domain.value,
+                            task_id=task.task_id,
+                            step_id=step.step_id,
+                            delta={"error": str(submit_err), "phase": "auto_submit"},
+                            reason="自动送审失败",
                         )
             return artifact
 
         except Exception as exc:
             latency_ms = int((time.monotonic() - start_ts) * 1000)
 
-            try:
-                self.tool_call_repository.save(replace(
-                    tool_call,
-                    execution_status=ToolCallStatus.FAILED,
-                    error_reference=f"{type(exc).__name__}: {str(exc)[:200]}",
-                    latency_ms=latency_ms,
-                    completed_at=_utc_now_iso(),
-                ))
-            except Exception:
-                pass
+            if tool_call is not None:
+                try:
+                    self.tool_call_repository.save(replace(
+                        tool_call,
+                        execution_status=ToolCallStatus.FAILED,
+                        error_reference=f"{type(exc).__name__}: {str(exc)[:200]}",
+                        latency_ms=latency_ms,
+                        completed_at=_utc_now_iso(),
+                    ))
+                except Exception:
+                    pass
 
             failed_step = replace(
-                executing_step, status=StepStatus.FAILED, completed_at=_utc_now_iso(),
-                error_code=exc.code.value if isinstance(exc, AgentError) else "AGENT_TOOL_EXECUTION_FAILED",
+                executing_step,
+                status=StepStatus.FAILED,
+                completed_at=_utc_now_iso(),
+                error_code=(
+                    exc.code.value if isinstance(exc, AgentError)
+                    else AgentErrorCode.TOOL_EXECUTION_FAILED.value
+                ),
                 error_summary=exc.message if isinstance(exc, AgentError) else "工具执行失败",
             )
             try:
@@ -402,10 +489,18 @@ class AgentExecutionService:
                 pass
 
             self.audit_writer(
-                action_type="AGENT_STEP_FAIL", object_type="AgentStep", object_id=step.step_id,
-                actor_id=task.assigned_agent, correlation_id=task.correlation_id, domain=task.domain.value,
-                task_id=task.task_id, step_id=step.step_id,
-                delta={"error_code": failed_step.error_code, "exception_type": type(exc).__name__},
+                action_type="AGENT_STEP_FAIL",
+                object_type="AgentStep",
+                object_id=step.step_id,
+                actor_id=task.assigned_agent,
+                correlation_id=task.correlation_id,
+                domain=task.domain.value,
+                task_id=task.task_id,
+                step_id=step.step_id,
+                delta={
+                    "error_code": failed_step.error_code,
+                    "exception_type": type(exc).__name__,
+                },
                 reason=failed_step.error_summary or "Agent 步骤失败",
             )
 
@@ -418,7 +513,7 @@ class AgentExecutionService:
                             expected_status=TaskStatus.EXECUTING,
                             target_status=TaskStatus.FAILED,
                             actor_id=task.assigned_agent,
-                            reason=f"步骤执行失败: {failed_step.error_summary}"
+                            reason=f"步骤执行失败: {failed_step.error_summary}",
                         )
                 except Exception:
                     pass

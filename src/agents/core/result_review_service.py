@@ -8,7 +8,9 @@ v0.8.3 (Step 4C) 变更：
 - 构造器新增 plan_repository / audit_integrity_service
 - APPROVED 分支最前面调用 audit_integrity_service.require_for_publish，
   校验失败直接抛 AUDIT_INCOMPLETE，artifact 与 task 状态均不推进
-  （满足 PRD 3.2 验证条件 9：审计失败时禁止发布结果）
+v0.8.5 变更：
+- NEEDS_REVISION / REJECTED 分支也调用 approval_service.consume，
+  避免审批记录永久挂在 ACTIVE 状态
 """
 from datetime import datetime, timezone
 from typing import Callable, Optional
@@ -38,12 +40,12 @@ class AgentResultReviewService:
         self,
         *,
         task_repository: AgentTaskRepository,
-        plan_repository: AgentPlanRepository,          # ★ Step 4C 新增
+        plan_repository: AgentPlanRepository,
         artifact_repository: AgentArtifactRepository,
         approval_service: ApprovalService,
         task_service,
         audit_writer: Callable[..., str],
-        audit_integrity_service: AuditIntegrityService, # ★ Step 4C 新增
+        audit_integrity_service: AuditIntegrityService,
     ) -> None:
         self.task_repository = task_repository
         self.plan_repository = plan_repository
@@ -136,8 +138,6 @@ class AgentResultReviewService:
         )
 
         if decision == ApprovalDecision.APPROVED:
-            # ★ Step 4C 新增：审计完整性闸门（PRD 3.2 验证条件 9）
-            #   放在 artifact.status 变更之前，校验失败不推进任何状态
             plan = (
                 self.plan_repository.get(task.current_plan_id)
                 if task.current_plan_id else None
@@ -216,6 +216,12 @@ class AgentResultReviewService:
                 actor_id=reviewer_id,
                 reason=comment,
             )
+            # ★ v0.8.5：统一 consume，避免审批永久挂 ACTIVE
+            self.approval_service.consume(
+                approval_id,
+                actor_id=reviewer_id,
+                correlation_id=task.correlation_id,
+            )
             return saved
 
         if decision == ApprovalDecision.REJECTED:
@@ -229,6 +235,12 @@ class AgentResultReviewService:
                 target_status=TaskStatus.REJECTED,
                 actor_id=reviewer_id,
                 reason=comment,
+            )
+            # ★ v0.8.5：统一 consume
+            self.approval_service.consume(
+                approval_id,
+                actor_id=reviewer_id,
+                correlation_id=task.correlation_id,
             )
             return saved
 

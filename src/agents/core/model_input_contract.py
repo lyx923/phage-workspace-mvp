@@ -187,11 +187,72 @@ _INT_I3_CONFLICT_CONTRACT = ModelInputContract(
     allowed_trust_levels=frozenset(),
 )
 
+
+# ★ v0.8.5：DOC-EXTRACT 全量抽取 5 步契约
+_DOC_SEGMENT_CONTRACT = ModelInputContract(
+    scenario_id="DOC-EXTRACT",
+    tool_id="doc.segment",
+    tool_version="0.1",
+    contract_version="doc-segment-0.1",
+    description="文档分段契约",
+    required_fields=(
+        FieldRule(
+            name="source_url",
+            type_="string",
+            required=True,
+            min_length=8,
+            max_length=2048,
+            description="源文档 URL",
+        ),
+    ),
+)
+
+_DOC_ENTITY_CONTRACT = ModelInputContract(
+    scenario_id="DOC-ENTITY-EXTRACT",
+    tool_id="doc.entity_extract",
+    tool_version="0.1",
+    contract_version="doc-entity-0.1",
+    description="实体抽取契约（依赖 _prev_artifacts）",
+    required_fields=(),
+)
+
+_DOC_EVENT_CONTRACT = ModelInputContract(
+    scenario_id="DOC-EVENT-EXTRACT",
+    tool_id="doc.event_extract",
+    tool_version="0.1",
+    contract_version="doc-event-0.1",
+    description="事件抽取契约（依赖 _prev_artifacts）",
+    required_fields=(),
+)
+
+_DOC_MERGE_CONTRACT = ModelInputContract(
+    scenario_id="DOC-MERGE",
+    tool_id="doc.merge",
+    tool_version="0.1",
+    contract_version="doc-merge-0.1",
+    description="合并与对齐契约（依赖 _prev_artifacts）",
+    required_fields=(),
+)
+
+_DOC_ANALYZE_CONTRACT = ModelInputContract(
+    scenario_id="DOC-ANALYZE",
+    tool_id="doc.analyze",
+    tool_version="0.1",
+    contract_version="doc-analyze-0.1",
+    description="深度分析契约（依赖 _prev_artifacts）",
+    required_fields=(),
+)
+
+
 _CONTRACTS: Dict[Tuple[str, str], ModelInputContract] = {
     (c.tool_id, c.tool_version): c
     for c in (
         _SCI_S1_CONTRACT, _SCI_S2_CONTRACT, _INT_I1_CONTRACT, _INT_I2_CONTRACT,
-        _INT_I3_CONTRACT, _SCI_S3_COMPARE_CONTRACT, _INT_I2_SUMMARY_CONTRACT, _INT_I3_CONFLICT_CONTRACT
+        _INT_I3_CONTRACT, _SCI_S3_COMPARE_CONTRACT, _INT_I2_SUMMARY_CONTRACT,
+        _INT_I3_CONFLICT_CONTRACT,
+        # ★ v0.8.5 DOC-EXTRACT 5 步
+        _DOC_SEGMENT_CONTRACT, _DOC_ENTITY_CONTRACT, _DOC_EVENT_CONTRACT,
+        _DOC_MERGE_CONTRACT, _DOC_ANALYZE_CONTRACT,
     )
 }
 

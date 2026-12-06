@@ -67,10 +67,22 @@ class IntelligenceI2Service:
 
     def activate_approved_task(self, *, task_id: str, actor_id: str, user_role: str):
         task = self.runtime.task_repository.get(task_id)
-        if task is None or task.status != TaskStatus.APPROVED:
-            raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "任务不在 APPROVED 状态")
+        if task is None:
+            raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "任务不存在")
+        if task.status != TaskStatus.APPROVED:
+            raise AgentError(
+                AgentErrorCode.INVALID_STATE_TRANSITION,
+                "任务不在 APPROVED 状态",
+                correlation_id=task.correlation_id,
+            )
 
         plan = self.runtime.plan_repository.get(task.current_plan_id)
+        if plan is None:
+            raise AgentError(
+                AgentErrorCode.PLAN_NOT_FOUND, "计划不存在",
+                correlation_id=task.correlation_id,
+            )
+
         snapshot = self.runtime.context_service.build_snapshot(
             context_snapshot_id=f"CTX-{uuid4().hex[:12].upper()}",
             task_id=task.task_id, plan_id=plan.plan_id, plan_version=plan.version,

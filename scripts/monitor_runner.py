@@ -361,7 +361,6 @@ def extract_with_llm(url: str, title: str, content: str, max_chars: int = 6000) 
         "max_tokens": 8000,
         "response_format": {"type": "json_object"},
     }
-    # ★ 根据模型能力决定是否传 thinking
     if Config.DS_MODEL_SUPPORTS_THINKING:
         create_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
         create_kwargs["temperature"] = 0.1
@@ -1315,6 +1314,145 @@ def run_schedule(hour=23, minute=30, time_filter="week", org_filter=None, type_f
 
 
 # ============================================================
+# 一次性执行（CLI 默认分支）
+# ============================================================
+def run_once(*, org_filter=None, type_filter=None, source_id_filter=None,
+             dry_run=False, time_filter="today"):
+    """先抓取到待审列表，再按 source_url 分组逐组提交。"""
+    driver = get_driver()
+    collected = collect_for_review(
+        org_filter=org_filter,
+        type_filter=type_filter,
+        source_id_filter=source_id_filter,
+        time_filter=time_filter,
+    )
+
+    groups: Dict[tuple, Dict[str, list]] = {}
+    for kind in ("orgs", "progs", "events"):
+        for item in collected.get(kind, []) or []:
+            key = (item.get("_source_url", ""), item.get("_owner_org_id"))
+            groups.setdefault(key, {"orgs": [], "progs": [], "events": []})
+            groups[key][kind].append(item)
+
+    overall = {
+        "source_count": len(groups),
+        "org_created": 0, "org_reused": 0,
+        "prog_created": 0, "prog_reused": 0, "prog_changed": 0,
+        "program_updated": 0,
+        "event_created": 0, "event_skipped": 0, "event_failed": 0,
+        "errors": list(collected.get("errors", []) or []),
+        "dry_run": dry_run,
+        "time_filter": time_filter,
+    }
+
+    for (source_url, owner_org_id), bucket in groups.items():
+        stats = {
+            "source": source_url, "owner_org_id": owner_org_id,
+            "org_created": 0, "org_reused": 0,
+            "prog_created": 0, "prog_reused": 0, "prog_changed": 0,
+            "program_updated": 0,
+            "event_created": 0, "event_skipped": 0, "event_failed": 0,
+            "errors": [],
+            "_dry_run": dry_run,
+        }
+        try:
+            commit_extracted(
+                driver, source_url,
+                bucket["orgs"], bucket["progs"], bucket["events"],
+                stats, owner_org_id=owner_org_id, dry_run=dry_run,
+            )
+        except Exception as e:
+            overall["errors"].append(f"提交失败 [{source_url[:60]}]: {e}")
+            continue
+        for k in ("org_created", "org_reused", "prog_created", "prog_reused",
+                  "prog_changed", "program_updated", "event_created",
+                  "event_skipped", "event_failed"):
+            overall[k] = overall.get(k, 0) + stats.get(k, 0)
+        overall["errors"].extend(stats.get("errors", []))
+
+    print(f"\n{'='*70}")
+    tag = "（DRY RUN）" if dry_run else ""
+    print(f"✅ 抓取提交完成{tag} — 源 {overall['source_count']} 个 / 时间范围 {time_filter}")
+    for k in ("org_created", "org_reused", "prog_created", "prog_reused",
+              "program_updated", "event_created", "event_skipped", "event_failed"):
+        v = overall.get(k, 0)
+        if v:
+            print(f"   {k}: {v}")
+    if overall["errors"]:
+        print(f"   ⚠️ 错误 {len(overall['errors'])} 条:")
+        for e in overall["errors"][:10]:
+            print(f"     - {e}")
+    print(f"{'='*70}\n")
+    return overall
+
+
+# ============================================================
+# Agent 桥接：URL → Agent 任务
+# ============================================================
+def submit_url_to_agent(
+    url: str,
+    *,
+    submitted_by: str = "monitor_runner",
+    user_role: str = "analyst",
+    time_filter: str = "today",
+    dry_run: bool = False,
+) -> dict:
+    """把单个 URL 提交成 Agent 任务（走 DOC-EXTRACT 全量抽取模板）。
+
+    dry_run=True 时只校验 URL 与 runtime 可用性，不真建任务。
+    """
+    url = (url or "").strip()
+    if not url:
+        return {"ok": False, "task_id": None, "template": None, "mode": None,
+                "message": "URL 不能为空"}
+    if not url.startswith("http"):
+        return {"ok": False, "task_id": None, "template": "DOC-EXTRACT",
+                "mode": "dry_run" if dry_run else "auto",
+                "message": "URL 必须以 http(s):// 开头"}
+
+    try:
+        from src.agents.core.runtime import get_agent_runtime
+        runtime = get_agent_runtime()
+    except Exception as e:
+        return {"ok": False, "task_id": None, "template": None, "mode": None,
+                "message": f"AgentRuntime 初始化失败: {e}"}
+
+    svc = getattr(runtime, "doc_extract_service", None)
+    if svc is None:
+        return {"ok": False, "task_id": None, "template": "DOC-EXTRACT",
+                "mode": "fallback",
+                "message": (
+                    "DOC-EXTRACT 全量抽取模板尚未实现"
+                    "（runtime.doc_extract_service is None）；"
+                    "请先落地 src/agents/core/doc_extract_service.py。"
+                    f" [url={url[:80]}]"
+                )}
+
+    if dry_run:
+        return {"ok": True, "task_id": None, "template": "DOC-EXTRACT",
+                "mode": "dry_run",
+                "message": (
+                    "DRY RUN：URL 合法、runtime 与 DOC-EXTRACT 模板均就绪，"
+                    "未真实创建任务。"
+                    f" [url={url[:80]}]"
+                )}
+
+    try:
+        task, _ = svc.create_task(
+            source_url=url,
+            submitted_by=submitted_by,
+            user_role=user_role,
+            time_filter=time_filter,
+        )
+    except Exception as e:
+        return {"ok": False, "task_id": None, "template": "DOC-EXTRACT",
+                "mode": "auto", "message": f"DOC-EXTRACT 任务创建失败: {e}"}
+
+    return {"ok": True, "task_id": task.task_id, "template": "DOC-EXTRACT",
+            "mode": "auto", "message": "已创建 DOC-EXTRACT 全量抽取任务，请前往任务中心审批"}
+
+
+# ============================================================
 # CLI
 # ============================================================
 if __name__ == "__main__":
@@ -1329,7 +1467,27 @@ if __name__ == "__main__":
     parser.add_argument("--schedule-time", choices=list(VALID_TIME_FILTERS), default="week")
     parser.add_argument("--add-global", nargs="+", metavar="URL_TYPE_LABEL")
     parser.add_argument("--remove-global", metavar="URL")
+    parser.add_argument("--submit-url", metavar="URL",
+                        help="把单个 URL 提交成 Agent 任务（DOC-EXTRACT）")
+    parser.add_argument("--submit-by", default="monitor_runner",
+                        help="提交人（默认 monitor_runner）")
+    parser.add_argument("--submit-role", default="analyst",
+                        choices=["researcher", "clinician", "analyst", "data_manager", "admin"],
+                        help="提交人角色（默认 analyst）")
+    parser.add_argument("--submit-dry-run", action="store_true",
+                        help="只校验 URL，不真建 Agent 任务")
     args = parser.parse_args()
+
+    if getattr(args, "submit_url", None):
+        result = submit_url_to_agent(
+            args.submit_url,
+            submitted_by=args.submit_by,
+            user_role=args.submit_role,
+            time_filter=args.time,
+            dry_run=args.submit_dry_run,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        sys.exit(0 if result.get("ok") else 1)
 
     if args.list:
         list_sources()

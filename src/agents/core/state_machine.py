@@ -3,6 +3,8 @@
 
 v0.8.4 (Step 5) 变更：
 - WAITING_INPUT 允许转移到 EXECUTING（人工补充输入后继续执行）
+v0.8.5 变更：
+- FAILED 允许转移到 NEEDS_REVISION（允许对失败任务请求重规划）
 """
 from typing import Dict, FrozenSet
 
@@ -75,6 +77,7 @@ _ALLOWED_TRANSITIONS: Dict[TaskStatus, FrozenSet[TaskStatus]] = {
         {
             TaskStatus.PLANNING,
             TaskStatus.EXECUTING,
+            TaskStatus.NEEDS_REVISION,   # ★ v0.8.5 新增：允许对失败任务 replan
             TaskStatus.CANCELLED,
         }
     ),

@@ -29,6 +29,7 @@ def _audit_id() -> str:
     return f"AUDIT:{uuid4().hex[:8].upper()}"
 
 
+# 目标状态 → 默认 action_type（当调用方未显式指定时使用）
 _TARGET_ACTION_MAP = {
     TaskStatus.PAUSED: "AGENT_PAUSE",
     TaskStatus.CANCELLED: "AGENT_CANCEL",
@@ -38,6 +39,24 @@ _TARGET_ACTION_MAP = {
     TaskStatus.REJECTED: "AGENT_TASK_STATUS_CHANGE",
     TaskStatus.FAILED: "AGENT_TASK_STATUS_CHANGE",
 }
+
+
+def _derive_default_action(
+    target_status: TaskStatus,
+    expected_status: TaskStatus,
+) -> str:
+    """与 task_service._derive_action_type 保持一致的默认映射。
+
+    当 _TARGET_ACTION_MAP 未覆盖目标状态时，按 expected/target 组合细化：
+    - PAUSED → EXECUTING : AGENT_RESUME
+    - 其他 → EXECUTING   : AGENT_RUN_START
+    - 其他               : AGENT_TASK_STATUS_CHANGE
+    """
+    if target_status == TaskStatus.EXECUTING:
+        if expected_status == TaskStatus.PAUSED:
+            return "AGENT_RESUME"
+        return "AGENT_RUN_START"
+    return "AGENT_TASK_STATUS_CHANGE"
 
 
 class Neo4jAgentCommandService:
@@ -81,9 +100,8 @@ class Neo4jAgentCommandService:
                     reason=reason.strip(),
                     action_type=(
                         action_type
-                        or _TARGET_ACTION_MAP.get(
-                            target_status, "AGENT_TASK_STATUS_CHANGE"
-                        )
+                        or _TARGET_ACTION_MAP.get(target_status)
+                        or _derive_default_action(target_status, expected_status)
                     ),
                 )
             except AgentError:

@@ -30,7 +30,7 @@ class ScientificS2Service:
             user_request=f"基于 {phage_id} 和 {host_strain_id} 生成证据包草稿",
             submitted_by=submitted_by,
             assigned_agent="scientific-agent",
-            risk_level=RiskLevel.R1,  # R1 分析任务
+            risk_level=RiskLevel.R1,
             scope={"phage_id": phage_id, "host_strain_id": host_strain_id},
         )
         task = self.runtime.task_service.transition_task(
@@ -78,10 +78,22 @@ class ScientificS2Service:
 
     def activate_approved_task(self, *, task_id: str, actor_id: str, user_role: str):
         task = self.runtime.task_repository.get(task_id)
-        if task is None or task.status != TaskStatus.APPROVED:
-            raise AgentError(AgentErrorCode.INVALID_STATE_TRANSITION, "任务不在 APPROVED 状态")
-        
+        if task is None:
+            raise AgentError(AgentErrorCode.TASK_NOT_FOUND, "任务不存在")
+        if task.status != TaskStatus.APPROVED:
+            raise AgentError(
+                AgentErrorCode.INVALID_STATE_TRANSITION,
+                "任务不在 APPROVED 状态",
+                correlation_id=task.correlation_id,
+            )
+
         plan = self.runtime.plan_repository.get(task.current_plan_id)
+        if plan is None:
+            raise AgentError(
+                AgentErrorCode.PLAN_NOT_FOUND, "计划不存在",
+                correlation_id=task.correlation_id,
+            )
+
         snapshot = self.runtime.context_service.build_snapshot(
             context_snapshot_id=f"CTX-{uuid4().hex[:12].upper()}",
             task_id=task.task_id,

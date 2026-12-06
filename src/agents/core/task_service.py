@@ -158,11 +158,25 @@ class AgentTaskService:
                 AgentErrorCode.PLAN_NOT_FOUND, "任务尚未绑定计划",
                 correlation_id=task.correlation_id,
             )
-
-        # 先同步 Plan 状态为 PLAN_REVIEW；Task 再迁移。
-        # 这样 execution_service 的 plan.status == APPROVED 检查才有意义。
+        # ★ v0.8.5：强校验 plan 版本与 task.current_plan_version 一致
         plan = self.plan_repository.get(task.current_plan_id)
-        if plan is not None and plan.status != PlanStatus.PLAN_REVIEW:
+        if plan is None:
+            raise AgentError(
+                AgentErrorCode.PLAN_NOT_FOUND, "计划不存在",
+                correlation_id=task.correlation_id,
+            )
+        if task.current_plan_version is not None and plan.version != task.current_plan_version:
+            raise AgentError(
+                AgentErrorCode.PLAN_VERSION_MISMATCH,
+                "任务与计划版本不一致",
+                correlation_id=task.correlation_id,
+                details={
+                    "task_plan_version": task.current_plan_version,
+                    "plan_version": plan.version,
+                },
+            )
+
+        if plan.status != PlanStatus.PLAN_REVIEW:
             plan.status = PlanStatus.PLAN_REVIEW
             self.plan_repository.save(plan)
 
@@ -209,8 +223,6 @@ class AgentTaskService:
                 correlation_id=task.correlation_id,
             )
 
-        # 注意：必须传 ApprovalType.PLAN 枚举；传字符串会让 is_valid_approval
-        # 的 `approval.approval_type != approval_type` 恒为 True，从而永远返回 False。
         valid = approval_validator(
             approval_id,
             task_id=task.task_id,
@@ -225,7 +237,6 @@ class AgentTaskService:
                 correlation_id=task.correlation_id,
             )
 
-        # 先迁移 Task，成功后再同步 Plan，避免出现 Plan 已 APPROVED 但 Task 卡在 PLAN_REVIEW。
         updated = self.task_repository.transition(
             task_id,
             expected_status=TaskStatus.PLAN_REVIEW,
@@ -285,22 +296,15 @@ class AgentTaskService:
                 )
             return updated
 
-        # 内存路径（测试用）：先更新再写审计
+        # 内存路径（测试用）
         updated = self.task_repository.transition(
             task_id,
             expected_status=expected_status,
             target_status=target_status,
         )
 
-        action_type = {
-            TaskStatus.PAUSED: "AGENT_PAUSE",
-            TaskStatus.CANCELLED: "AGENT_CANCEL",
-            TaskStatus.EXECUTING: (
-                "AGENT_RESUME"
-                if expected_status == TaskStatus.PAUSED
-                else "AGENT_RUN_START"
-            ),
-        }.get(target_status, "AGENT_TASK_STATUS_CHANGE")
+        # ★ v0.8.5：action_type 与 neo4j_command_service 保持一致
+        action_type = self._derive_action_type(expected_status, target_status)
 
         self.audit_writer(
             action_type=action_type,
@@ -319,3 +323,18 @@ class AgentTaskService:
             reason=reason,
         )
         return updated
+
+    @staticmethod
+    def _derive_action_type(expected_status: TaskStatus, target_status: TaskStatus) -> str:
+        """与 neo4j_command_service._TARGET_ACTION_MAP 对齐。"""
+        if target_status == TaskStatus.PAUSED:
+            return "AGENT_PAUSE"
+        if target_status == TaskStatus.CANCELLED:
+            return "AGENT_CANCEL"
+        if target_status == TaskStatus.RESULT_REVIEW:
+            return "AGENT_RESULT_SUBMIT"
+        if target_status == TaskStatus.EXECUTING:
+            if expected_status == TaskStatus.PAUSED:
+                return "AGENT_RESUME"
+            return "AGENT_RUN_START"
+        return "AGENT_TASK_STATUS_CHANGE"

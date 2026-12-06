@@ -14,6 +14,9 @@ R5  存在 AGENT_ARTIFACT_CREATE 审计事件（object_id == artifact.artifact_i
 R6  存在 AGENT_RESULT_SUBMIT 审计事件（object_id == artifact.artifact_id）
 R7  plan 里每个 COMPLETED 的 step，都有 AGENT_STEP_START + AGENT_STEP_COMPLETE
 
+v0.8.5 变更：R5/R6/R7 从"拉全量 timeline 再过滤"改为
+"按 (object_type, object_id) 直查"，避免 timeline LIMIT 1000 造成的截断误报。
+
 未注入 tool_call_repository / context_repository 时，R2/R3/R4 只做"存在性"检查，
 不查 repository（适配测试环境 / 内存跑）——生产装配必须注入。
 """
@@ -140,7 +143,6 @@ class AuditIntegrityService:
         # ── R3 & R4: ToolCall 全链 ──────────────────────
         report.checked_rules.append("R3-tool-call-succeeded")
         report.checked_rules.append("R4-tool-call-snapshot-match")
-        matching_call = None
         if self.tool_call_repository is not None:
             calls = self.tool_call_repository.list_for_task(task.task_id)
             matching_call = next(
@@ -169,27 +171,23 @@ class AuditIntegrityService:
                         expected=artifact.context_snapshot_id,
                     ))
 
-        # ── 拉取审计时间线 ──────────────────────────────
+        # ── R5: AGENT_ARTIFACT_CREATE（直查 artifact 对象，不走 timeline LIMIT） ──
+        report.checked_rules.append("R5-audit-artifact-create")
         try:
-            events = self.timeline_service.get_task_timeline(task.task_id, limit=1000)
+            artifact_events = self.timeline_service.get_events_for_object(
+                object_type="AgentArtifact",
+                object_id=artifact.artifact_id,
+                limit=200,
+            )
         except Exception as exc:
             report.violations.append(IntegrityViolation(
                 rule="R5-audit-artifact-create",
                 object_type="AgentTask",
                 object_id=task.task_id,
-                message=f"无法读取审计时间线: {exc}",
+                message=f"无法读取 artifact 审计事件: {exc}",
             ))
-            events = []
-
-        artifact_events = [
-            e for e in events
-            if e.get("object_type") == "AgentArtifact"
-            and e.get("object_id") == artifact.artifact_id
-        ]
+            artifact_events = []
         artifact_event_types = {e.get("event_type") for e in artifact_events}
-
-        # ── R5: AGENT_ARTIFACT_CREATE ───────────────────
-        report.checked_rules.append("R5-audit-artifact-create")
         if "AGENT_ARTIFACT_CREATE" not in artifact_event_types:
             report.violations.append(IntegrityViolation(
                 rule="R5-audit-artifact-create",
@@ -208,24 +206,28 @@ class AuditIntegrityService:
                 message="缺失 AGENT_RESULT_SUBMIT 审计事件",
             ))
 
-        # ── R7: 每个 COMPLETED step 有 START + COMPLETE ─
+        # ── R7: 每个 COMPLETED step 有 START + COMPLETE（逐个 step 直查） ──
         report.checked_rules.append("R7-audit-step-chain")
-        step_events = {}
-        for e in events:
-            if e.get("object_type") == "AgentStep" and e.get("object_id"):
-                step_events.setdefault(e["object_id"], set()).add(e.get("event_type"))
         for s in (plan.steps if plan else []):
             if s.status.value != "COMPLETED":
                 continue
-            evts = step_events.get(s.step_id, set())
-            if "AGENT_STEP_START" not in evts:
+            try:
+                step_events = self.timeline_service.get_events_for_object(
+                    object_type="AgentStep",
+                    object_id=s.step_id,
+                    limit=100,
+                )
+            except Exception:
+                step_events = []
+            step_event_types = {e.get("event_type") for e in step_events}
+            if "AGENT_STEP_START" not in step_event_types:
                 report.violations.append(IntegrityViolation(
                     rule="R7-audit-step-chain",
                     object_type="AgentStep",
                     object_id=s.step_id,
                     message="COMPLETED 步骤缺失 AGENT_STEP_START 审计事件",
                 ))
-            if "AGENT_STEP_COMPLETE" not in evts:
+            if "AGENT_STEP_COMPLETE" not in step_event_types:
                 report.violations.append(IntegrityViolation(
                     rule="R7-audit-step-chain",
                     object_type="AgentStep",

@@ -1,6 +1,6 @@
 # src/agents/tools/intelligence_read_tools.py
 """情报域只读 Agent 工具。"""
-from datetime import date
+from datetime import date, datetime
 from typing import Callable, List
 
 from src.agents.core.errors import AgentError, AgentErrorCode
@@ -88,7 +88,8 @@ class PeriodicIntelligenceBriefTool(AgentTool):
                 s.title AS source_title,
                 s.url AS source_url,
                 s.published_date AS source_published_date,
-                s.review_status AS source_review_status
+                s.review_status AS source_review_status,
+                s.credibility_tier AS credibility_tier
             ORDER BY e.event_date DESC, d.canonical_name
             LIMIT 500
             """,
@@ -310,6 +311,7 @@ class PeriodicIntelligenceBriefTool(AgentTool):
             },
         )
 
+
 class UnlinkedProgramCheckTool(AgentTool):
     """I2: 找出未关联病原体的研发项目。"""
     tool_id = "intelligence.unlinked_program_check"
@@ -322,11 +324,9 @@ class UnlinkedProgramCheckTool(AgentTool):
         self.query_runner = query_runner
 
     def validate_input(self, payload: dict) -> None:
-        # I2 任务是全量扫描，不需要特定输入，或者允许传一个可选的过滤条件
         pass
 
     def execute(self, payload: dict, context: ToolExecutionContext) -> ToolResult:
-        # 寻找所有没有 TARGETS_PATHOGEN 关系的 DevelopmentProgram
         rows = self.query_runner(
             """
             MATCH (d:DevelopmentProgram)
@@ -339,7 +339,7 @@ class UnlinkedProgramCheckTool(AgentTool):
             LIMIT 200
             """
         )
-        
+
         candidates = []
         for r in rows:
             candidates.append({
@@ -347,7 +347,7 @@ class UnlinkedProgramCheckTool(AgentTool):
                 "program_name": r["program_name"],
                 "development_stage": r.get("development_stage"),
                 "program_type": r.get("program_type"),
-                "suggested_action": "需要人工确认该研发项目对应的靶点病原体，并在情报端发起关系变更申请。"
+                "suggested_action": "需要人工确认该研发项目对应的靶点病原体，并在情报端发起关系变更申请。",
             })
 
         report = {
@@ -357,9 +357,9 @@ class UnlinkedProgramCheckTool(AgentTool):
             "limitations": [
                 "系统仅根据图谱中是否缺失 TARGETS_PATHOGEN 关系进行扫描。",
                 "不自动推断研发项目应该关联哪个病原体。",
-                "该产物为 Agent 草稿，未经人工审核不得作为正式关系变更依据。"
+                "该产物为 Agent 草稿，未经人工审核不得作为正式关系变更依据。",
             ],
-            "review_status": "draft"
+            "review_status": "draft",
         }
 
         warnings = [f"发现 {len(candidates)} 个未关联病原体的项目"] if candidates else []
@@ -367,9 +367,10 @@ class UnlinkedProgramCheckTool(AgentTool):
         return ToolResult(
             status="completed_with_warnings" if warnings else "completed",
             data=report,
-            artifact_type="candidate_relation_report",  # 匹配我们刚加的枚举
+            artifact_type="candidate_relation_report",
             warnings=warnings,
         )
+
 
 class ConflictAnalysisTool(AgentTool):
     """I3: 多来源冲突分析。不自动下结论，只列出差异。"""
@@ -390,7 +391,6 @@ class ConflictAnalysisTool(AgentTool):
     def execute(self, payload: dict, context: ToolExecutionContext) -> ToolResult:
         pathogen_id = payload["pathogen_id"].strip()
 
-        # 查询该病原体下的所有情报事件及其来源
         rows = self.query_runner(
             """
             MATCH (p:Pathogen {pathogen_id: $pid})
@@ -412,7 +412,6 @@ class ConflictAnalysisTool(AgentTool):
             pid=pathogen_id,
         )
 
-        # 按事件分组
         events_map = {}
         for r in rows:
             eid = r["event_id"]
@@ -423,19 +422,18 @@ class ConflictAnalysisTool(AgentTool):
                     "event_type": r["event_type"],
                     "event_date": str(r["event_date"] or "")[:10],
                     "summary": r["summary"],
-                    "sources": []
+                    "sources": [],
                 }
-            
+
             source = {
                 "source_id": r["source_id"],
                 "source_title": r["source_title"],
                 "published_date": str(r["published_date"] or "")[:10],
-                "review_status": r["review_status"]
+                "review_status": r["review_status"],
             }
             if not any(s["source_id"] == source["source_id"] for s in events_map[eid]["sources"]):
                 events_map[eid]["sources"].append(source)
 
-        # 比对逻辑
         conflicts = []
         time_diffs = []
         review_diffs = []
@@ -443,32 +441,43 @@ class ConflictAnalysisTool(AgentTool):
         for eid, ev in events_map.items():
             sources = ev["sources"]
             if len(sources) < 2:
-                continue # 单来源不构成冲突候选
+                continue
 
-            # 检查 1: 时间差异 (来源发布日期差异大于 30 天)
-            dates = [datetime.strptime(s["published_date"], "%Y-%m-%d") for s in sources if s["published_date"]]
+            has_time_conflict = False
+            has_review_conflict = False
+
+            # 检查 1: 时间差异（来源发布日期差异 > 30 天）
+            dates = []
+            for s in sources:
+                if not s["published_date"]:
+                    continue
+                try:
+                    dates.append(datetime.strptime(s["published_date"], "%Y-%m-%d"))
+                except ValueError:
+                    continue
             if len(dates) >= 2:
                 max_date, min_date = max(dates), min(dates)
                 if (max_date - min_date).days > 30:
+                    has_time_conflict = True
                     time_diffs.append({
                         "event_id": eid,
                         "event_title": ev["title"],
                         "reason": f"不同来源报道时间跨度大 ({(max_date - min_date).days} 天)",
-                        "sources": sources
+                        "sources": sources,
                     })
 
-            # 检查 2: 评价差异 (有人审核通过，有人未审核)
+            # 检查 2: 评价差异（审核状态不一致）
             statuses = {s["review_status"] for s in sources}
             if len(statuses) > 1:
+                has_review_conflict = True
                 review_diffs.append({
                     "event_id": eid,
                     "event_title": ev["title"],
-                    "reason": f"来源审核状态不一致: {', '.join(statuses)}",
-                    "sources": sources
+                    "reason": f"来源审核状态不一致: {', '.join(str(x) for x in statuses)}",
+                    "sources": sources,
                 })
 
-            # 若存在上述任何一种差异，列入冲突候选
-            if (max_date - min_date).days > 30 or len(statuses) > 1:
+            if has_time_conflict or has_review_conflict:
                 conflicts.append(ev)
 
         report = {
@@ -482,9 +491,9 @@ class ConflictAnalysisTool(AgentTool):
             "limitations": [
                 "系统仅比对时间差异和审核状态差异。",
                 "摘要内容（factual_summary）的语义冲突暂未进行 NLP 比对。",
-                "该产物为候选冲突报告，不能自动作为正式 CONTRADICTS 关系写入。"
+                "该产物为候选冲突报告，不能自动作为正式 CONTRADICTS 关系写入。",
             ],
-            "review_status": "draft"
+            "review_status": "draft",
         }
 
         warnings = [f"发现 {len(conflicts)} 个候选冲突事件"] if conflicts else []

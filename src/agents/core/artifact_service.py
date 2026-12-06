@@ -1,5 +1,10 @@
 # src/agents/core/artifact_service.py
-"""AgentArtifact 创建、校验和版本管理。"""
+"""AgentArtifact 创建、校验和版本管理。
+
+v0.8.6 变更：
+- create 的 version 改为 max(existing_family_versions) + 1，
+  避免 supersedes 指向旧版本时与已有版本冲突。
+"""
 import hashlib
 import json
 from typing import Callable, List, Optional
@@ -80,12 +85,26 @@ class AgentArtifactService:
                     "被替代的 Artifact 不存在",
                     correlation_id=correlation_id,
                 )
-            version = previous.version + 1
             artifact_family_id = previous.artifact_family_id
+
+            # ★ v0.8.6：查该 family 在该 task 下的最大 version，防止冲突
+            try:
+                existing = self.repository.list_for_task(task_id)
+            except Exception:
+                existing = []
+            same_family = [
+                a for a in existing
+                if a.artifact_family_id == artifact_family_id
+            ]
+            max_version = max((a.version for a in same_family), default=0)
+            version = max_version + 1
+
+        if not artifact_family_id:
+            artifact_family_id = self.family_id_factory()
 
         artifact = AgentArtifact(
             artifact_id=self.artifact_id_factory(),
-            artifact_family_id=artifact_family_id or self.family_id_factory(),
+            artifact_family_id=artifact_family_id,
             task_id=task_id,
             step_id=step_id,
             artifact_type=artifact_type,

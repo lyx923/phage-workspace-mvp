@@ -77,12 +77,14 @@ class AgentStepRetryService:
                 },
             )
 
+        # ★ 重置时同步清空 error_code，避免 COMPLETED 后仍携带上次错误码
         reset_step = replace(
             step,
             status=StepStatus.PENDING,
             retry_count=decision.next_retry_count,
             started_at=None,
             completed_at=None,
+            error_code=None,
             error_summary=None,
         )
         saved_step = self.step_repository.save(reset_step)

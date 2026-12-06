@@ -2,7 +2,8 @@
 """Agent 任务时间线查询（只读）。
 
 - get_task_timeline：任务相关全部 AuditEvent；
-- get_relation_request_timeline：关系变更申请相关 AuditEvent（第 7 批使用）。
+- get_events_for_object：按 (object_type, object_id) 直查，供 audit_integrity_service 使用；
+- get_relation_request_timeline：关系变更申请相关 AuditEvent。
 """
 import json
 from typing import Optional
@@ -50,6 +51,47 @@ class AgentTimelineService:
                 LIMIT $limit
                 """,
                 task_id=task_id,
+                limit=safe_limit,
+            )
+            events = []
+            for r in records:
+                e = dict(r)
+                e["delta"] = self._parse_delta(e.get("delta"))
+                events.append(e)
+            return events
+
+    def get_events_for_object(
+        self,
+        *,
+        object_type: str,
+        object_id: str,
+        limit: int = 500,
+    ) -> list:
+        """按 (object_type, object_id) 直查审计事件。
+
+        用于 audit_integrity_service 校验 R5/R6/R7，
+        避免 timeline 的 task_id / 时间序 LIMIT 截断误报"缺失事件"。
+        """
+        safe_limit = max(1, min(int(limit), 500))
+        with self.driver.session(database=self.database) as session:
+            records = session.run(
+                """
+                MATCH (a:AuditEvent)
+                WHERE a.object_type = $object_type AND a.object_id = $object_id
+                RETURN a.audit_id AS event_id,
+                       a.action_type AS event_type,
+                       a.object_type AS object_type,
+                       a.object_id AS object_id,
+                       a.actor_id AS actor_id,
+                       a.reason AS reason,
+                       a.delta AS delta,
+                       a.step_id AS step_id,
+                       a.timestamp AS timestamp
+                ORDER BY a.timestamp ASC
+                LIMIT $limit
+                """,
+                object_type=object_type,
+                object_id=object_id,
                 limit=safe_limit,
             )
             events = []
