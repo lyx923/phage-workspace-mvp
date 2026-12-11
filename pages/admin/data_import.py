@@ -88,24 +88,24 @@ layout = html.Div([
     html.Div(className="surface-card mb-4", children=[
         html.Div([html.Span([html.I(className="bi bi-terminal me-2"), "操作日志"])], className="surface-card-header"),
         html.Div(id="di-log",
-                 style={"background": "#0F172A", "color": "#94A3B8", "fontFamily": "monospace", "fontSize": "12px",
+                 style={"background": "var(--c-code-bg)", "color": "var(--c-code-text)", "fontFamily": "monospace", "fontSize": "12px",
                         "padding": "16px", "minHeight": "100px", "maxHeight": "400px", "overflowY": "auto",
                         "lineHeight": "1.8", "whiteSpace": "pre-wrap"},
                  children="等待操作..."),
     ]),
 
-    html.Div(style={"border": "1px solid #fca5a5", "borderRadius": "10px", "background": "#fff8f8", "padding": "20px", "marginTop": "24px"}, children=[
+    html.Div(style={"border": "1px solid var(--c-danger-border)", "borderRadius": "10px", "background": "var(--c-danger-soft)", "padding": "20px", "marginTop": "24px"}, children=[
         html.Div([html.I(className="bi bi-exclamation-octagon-fill me-2"), "危险操作区"],
                  style={"display": "flex", "alignItems": "center", "fontSize": "14px", "fontWeight": "700", "color": "var(--c-danger)", "marginBottom": "12px"}),
         html.P("以下操作将对数据库造成不可逆影响，执行前需输入 DELETE 确认。所有危险操作均会写入 AuditEvent。",
-               style={"fontSize": "12px", "color": "#6B7280", "marginBottom": "16px"}),
+               style={"fontSize": "12px", "color": "var(--c-text-muted)", "marginBottom": "16px"}),
         *[html.Div([
             html.Div([
                 html.Div([html.I(className="bi bi-exclamation-triangle me-2"), a["label"]], style={"fontWeight": "600", "fontSize": "13px", "color": "var(--c-danger)", "marginBottom": "4px"}),
                 html.Div(a["desc"], style={"fontSize": "12px", "color": "var(--c-text-secondary)", "maxWidth": "520px"}),
             ], style={"flex": "1"}),
             html.Button([html.I(className="bi bi-play-fill me-1"), "执行"], id={"type": "danger-btn", "index": a["id"]}, className="btn-danger-custom", style={"display": "none"}),
-        ], style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "16px", "padding": "12px 0", "borderBottom": "1px solid #fca5a5"}) for a in DANGER_ACTIONS],
+        ], style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "gap": "16px", "padding": "12px 0", "borderBottom": "1px solid var(--c-danger-border)"}) for a in DANGER_ACTIONS],
     ]),
 
     html.Div(id="di-action-result", className="mt-3"),

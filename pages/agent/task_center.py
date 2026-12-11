@@ -261,7 +261,7 @@ layout = html.Div([
                 dbc.Col([
                     html.H6("📋 计划与审核", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
                     html.Div(id="agent-v2-plan-panel", style={"fontSize": "13px"}),
-                ], width=3, style={"borderRight": "1px solid #e0e0e0"}),
+                ], width=3, style={"borderRight": "1px solid var(--c-border)"}),
 
                 dbc.Col([
                     html.H6("🎯 执行与结果（含版本链）", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
@@ -269,7 +269,7 @@ layout = html.Div([
                     html.Hr(),
                     html.H6("🧠 模型准入检查记录", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
                     html.Div(id="agent-v2-eligibility-panel"),
-                ], width=5, style={"borderRight": "1px solid #e0e0e0"}),
+                ], width=5, style={"borderRight": "1px solid var(--c-border)"}),
 
                 dbc.Col([
                     html.H6("🛠️ 干预操作（原因必填）", style={"color": "var(--c-primary)", "fontWeight": "bold"}),
@@ -627,8 +627,8 @@ def _render_artifact(a):
                     dcc.Markdown(text_content),
                     style={
                         "maxHeight": "450px", "overflow": "auto", "padding": "16px",
-                        "background": "#ffffff", "border": "1px solid #e0e0e0",
-                        "borderRadius": "6px", "marginTop": "8px", "boxShadow": "inset 0 1px 3px rgba(0,0,0,0.05)"
+                        "background": "var(--c-sunken-strong)", "border": "1px solid var(--c-border)",
+                        "borderRadius": "6px", "marginTop": "8px", "boxShadow": "var(--c-recess-shadow)"
                     }
                 )
             ], open=True))
@@ -778,7 +778,7 @@ def load_task_detail(task_id, _):
                         children=[
                             html.Div([html.B("评估 ID："), html.Code(r["id"])], style={"fontSize": "12px"}),
                             html.Div([html.B("输入 Hash："), html.Code(r["input_hash"] or "N/A", style={"fontSize": "11px", "wordBreak": "break-all"})], className="mt-1"),
-                            html.Div([html.B("阻断/警告原因："), html.Pre(r["reasons"] or "[]", style={"fontSize": "11px", "maxHeight": "80px", "overflow": "auto", "background": "#f8f9fa", "padding": "4px"})], className="mt-1"),
+                            html.Div([html.B("阻断/警告原因："), html.Pre(r["reasons"] or "[]", style={"fontSize": "11px", "maxHeight": "80px", "overflow": "auto", "background": "var(--c-sunken)", "padding": "4px"})], className="mt-1"),
                         ]
                     ))
                 eligibility_ui = dbc.Accordion(acc_items, start_collapsed=True, flush=True)

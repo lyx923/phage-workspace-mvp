@@ -131,7 +131,7 @@ def cb_render_table(all_users, current_page):
         
         if r["username"] == "admin":
             status_ui = html.Button("正常", disabled=True, style={
-                "backgroundColor": "#22C55E", "color": "white", "border": "none", 
+                "backgroundColor": "var(--c-success)", "color": "var(--c-on-primary)", "border": "none", 
                 "borderRadius": "20px", "padding": "2px 10px", "fontSize": "12px", 
                 "fontWeight": "600", "opacity": 0.6, "cursor": "not-allowed"
             })
@@ -142,16 +142,16 @@ def cb_render_table(all_users, current_page):
                     id={"type": "btn-toggle-status", "index": r["username"]},
                     n_clicks=0,
                     style={
-                        "backgroundColor": "#22C55E" if is_active else "#EF4444", 
-                        "color": "white", "border": "none", "borderRadius": "20px", 
+                        "backgroundColor": "var(--c-success)" if is_active else "var(--c-danger)", 
+                        "color": "var(--c-on-primary)", "border": "none", "borderRadius": "20px", 
                         "padding": "2px 10px", "fontSize": "12px", "cursor": "pointer", "fontWeight": "600"
                     }
                 )
             else:
-                status_ui = html.Span("正常" if is_active else "停用", style={"color": "#22C55E" if is_active else "#EF4444", "fontWeight": "600", "fontSize": "12px"})
+                status_ui = html.Span("正常" if is_active else "停用", style={"color": "var(--c-success)" if is_active else "var(--c-danger)", "fontWeight": "600", "fontSize": "12px"})
         
         if r["username"] == "admin":
-            actions = html.Td(html.Span("👑 超级管理员", style={"color": "#D97706", "fontWeight": "600"}), style={"textAlign": "center"})
+            actions = html.Td(html.Span("👑 超级管理员", style={"color": "var(--c-warning)", "fontWeight": "600"}), style={"textAlign": "center"})
         else:
             btns = []
             if can_write:

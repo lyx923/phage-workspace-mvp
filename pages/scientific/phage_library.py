@@ -317,43 +317,43 @@ def show_detail(cell, data):
             blood_line = []
             if parent:
                 blood_line.append(html.Div([
-                    html.Div("野生型亲本", style={"fontSize": "11px", "color": "#64748B", "marginBottom": "4px"}),
+                    html.Div("野生型亲本", style={"fontSize": "11px", "color": "var(--c-text-muted)", "marginBottom": "4px"}),
                     html.Div([
-                        html.I(className="bi bi-virus me-2", style={"color": "#0D9373"}),
+                        html.I(className="bi bi-virus me-2", style={"color": "var(--c-primary)"}),
                         html.Span(parent.get("name"), style={"fontWeight": "600"}),
-                        html.Div(parent.get("phage_id"), style={"fontFamily": "monospace", "fontSize": "10px", "color": "#94A3B8"})
-                    ], style={"background": "#F0FDF4", "border": "1px solid #BBF7D0", "padding": "10px 14px", "borderRadius": "8px"})
+                        html.Div(parent.get("phage_id"), style={"fontFamily": "monospace", "fontSize": "10px", "color": "var(--c-text-faint)"})
+                    ], style={"background": "var(--c-success-soft)", "border": "1px solid var(--c-success-border)", "padding": "10px 14px", "borderRadius": "8px"})
                 ], style={"marginBottom": "12px", "textAlign": "center"}))
             else:
                 blood_line.append(html.Div("⚠️ 未关联亲本", style={"textAlign": "center", "color": "var(--c-warning)", "marginBottom": "12px"}))
 
             method_text = ENG_METHOD_MAP.get(rel.get("method") if rel else None, "未知方法") if rel else "未知方法"
             blood_line.append(html.Div([
-                html.I(className="bi bi-arrow-down", style={"fontSize": "20px", "color": "#CBD5E1"}),
-                html.Div(f"改造方法: {method_text}", style={"fontSize": "11px", "color": "#64748B", "marginTop": "4px"})
+                html.I(className="bi bi-arrow-down", style={"fontSize": "20px", "color": "var(--c-text-faint)"}),
+                html.Div(f"改造方法: {method_text}", style={"fontSize": "11px", "color": "var(--c-text-muted)", "marginTop": "4px"})
             ], style={"display": "flex", "flexDirection": "column", "alignItems": "center", "marginBottom": "12px"}))
 
             blood_line.append(html.Div([
-                html.Div("本株 (工程化)", style={"fontSize": "11px", "color": "#64748B", "marginBottom": "4px"}),
+                html.Div("本株 (工程化)", style={"fontSize": "11px", "color": "var(--c-text-muted)", "marginBottom": "4px"}),
                 html.Div([
-                    html.I(className="bi bi-virus me-2", style={"color": "#1B6CA8"}),
+                    html.I(className="bi bi-virus me-2", style={"color": "var(--c-info)"}),
                     html.Span(p.get("name"), style={"fontWeight": "600"}),
-                ], style={"background": "#EFF6FF", "border": "1px solid #BFDBFE", "padding": "10px 14px", "borderRadius": "8px"})
+                ], style={"background": "var(--c-info-soft)", "border": "1px solid var(--c-info-border)", "padding": "10px 14px", "borderRadius": "8px"})
             ], style={"marginBottom": "16px", "textAlign": "center"}))
 
             if eg:
                 blood_line.append(html.Div([
-                    html.Div("携带酶基因", style={"fontSize": "11px", "color": "#64748B", "marginBottom": "4px"}),
+                    html.Div("携带酶基因", style={"fontSize": "11px", "color": "var(--c-text-muted)", "marginBottom": "4px"}),
                     html.Div([
-                        html.I(className="bi bi-fingerprint me-2", style={"color": "#8B5CF6"}),
+                        html.I(className="bi bi-fingerprint me-2", style={"color": "var(--c-purple)"}),
                         html.Span(eg.get("name"), style={"fontWeight": "600"}),
-                        html.Div(f"比活性: {eg.get('specific_activity') or '—'} U/mg", style={"fontSize": "11px", "color": "#64748B"})
-                    ], style={"background": "#F5F3FF", "border": "1px solid #DDD6FE", "padding": "10px 14px", "borderRadius": "8px"})
+                        html.Div(f"比活性: {eg.get('specific_activity') or '—'} U/mg", style={"fontSize": "11px", "color": "var(--c-text-muted)"})
+                    ], style={"background": "var(--c-purple-soft)", "border": "1px solid var(--c-purple-border)", "padding": "10px 14px", "borderRadius": "8px"})
                 ], style={"marginBottom": "12px", "textAlign": "center"}))
             else:
                 blood_line.append(html.Div("⚠️ 未关联酶基因", style={"textAlign": "center", "color": "var(--c-warning)"}))
             
-            content.append(html.Div(blood_line, style={"padding": "16px", "background": "#F8FAFC", "borderRadius": "8px", "border": "1px dashed #CBD5E1"}))
+            content.append(html.Div(blood_line, style={"padding": "16px", "background": "var(--c-sunken)", "borderRadius": "8px", "border": "1px dashed var(--c-text-faint)"}))
 
         return True, content
     except Exception as e:

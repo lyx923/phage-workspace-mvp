@@ -41,19 +41,19 @@ layout = html.Div(
             html.Div([html.Div("AI 助手", className="page-title"), html.Div("自然语言入口 · 智能问答 · 任务生成", className="page-subtitle")]),
             html.Div(className="page-actions", children=[html.Button([html.I(className="bi bi-trash3 me-1"), "清空对话"], id="btn-ai-clear", className="btn-outline-custom")]),
         ]),
-        html.Div(className="surface-card", style={"padding": "0", "display": "flex", "flexDirection": "column", "flex": "1", "overflow": "hidden", "minHeight": "0"}, children=[
-            html.Div(id="ai-messages", style={"flex": "1", "minHeight": "0", "overflowY": "auto", "padding": "20px", "background": "var(--c-bg)"}, children=[
+        html.Div(className="surface-card", style={"padding": "0", "display": "flex", "flexDirection": "column", "flex": "1", "overflow": "hidden", "minHeight": "0", "borderRadius": "20px"}, children=[
+            html.Div(id="ai-messages", style={"flex": "1", "minHeight": "0", "overflowY": "auto", "padding": "24px", "background": "var(--glass-3)"}, children=[
                 html.Div([
-                    html.I(className="bi bi-robot", style={"fontSize": "48px", "color": "var(--c-primary-light)"}),
-                    html.Div("受控 Agent 已就绪", style={"fontSize": "18px", "fontWeight": "700", "marginTop": "16px"}),
-                    html.Div("支持 S1(批次)/S2(证据包)/I1(简报) 任务生成；直接提问可进行智能检索。", style={"color": "var(--c-text-muted)", "marginTop": "6px", "fontSize": "13px"}),
+                    html.I(className="bi bi-robot", style={"fontSize": "48px", "color": "var(--c-primary)"}),
+                    html.Div("受控 Agent 已就绪", style={"fontSize": "18px", "fontWeight": "700", "marginTop": "16px", "color": "var(--c-text-primary)"}),
+                    html.Div("支持 S1(批次)/S2(证据包)/I1(简报) 任务生成；直接提问可进行智能检索。", style={"color": "var(--c-text-secondary)", "marginTop": "6px", "fontSize": "13px"}),
                 ], style={"display": "flex", "flexDirection": "column", "alignItems": "center", "justifyContent": "center", "height": "100%", "color": "var(--c-text-muted)"}),
             ]),
-            html.Div([html.Button(p, id={"type": "ai-quick", "index": i}, className="btn-outline-custom", style={"fontSize": "12px", "whiteSpace": "nowrap"}) for i, p in enumerate(QUICK_PROMPTS)], style={"padding": "10px 20px", "borderTop": "1px solid var(--c-border)", "background": "var(--c-surface)", "flexShrink": 0, "display": "flex", "gap": "8px", "overflowX": "auto"}),
+            html.Div([html.Button(p, id={"type": "ai-quick", "index": i}, className="btn-outline-custom", style={"fontSize": "12px", "whiteSpace": "nowrap"}) for i, p in enumerate(QUICK_PROMPTS)], style={"padding": "10px 20px", "borderTop": "1px solid var(--glass-line-soft)", "background": "var(--glass-2)", "flexShrink": 0, "display": "flex", "gap": "8px", "overflowX": "auto"}),
             html.Div([
-                dcc.Textarea(id="ai-input", placeholder="输入您的请求...", style={"flex": "1", "border": "1px solid var(--c-border)", "borderRadius": "6px", "padding": "10px 14px", "fontSize": "14px", "resize": "none", "minHeight": "42px"}, value="", rows=1),
-                html.Button([html.I(className="bi bi-send-fill")], id="btn-ai-send", className="btn-primary-custom", style={"padding": "10px 16px"}),
-            ], style={"display": "flex", "gap": "8px", "padding": "12px 20px", "borderTop": "1px solid var(--c-border)", "background": "var(--c-surface)", "flexShrink": 0}),
+                dcc.Textarea(id="ai-input", placeholder="输入您的请求...", style={"flex": "1", "border": "1px solid var(--glass-line)", "background": "var(--c-input-bg)", "backdropFilter": "blur(14px)", "color": "var(--c-text-primary)", "borderRadius": "14px", "padding": "11px 16px", "fontSize": "14px", "resize": "none", "minHeight": "44px"}, value="", rows=1),
+                html.Button([html.I(className="bi bi-send-fill")], id="btn-ai-send", className="btn-primary-custom", style={"padding": "10px 18px"}),
+            ], style={"display": "flex", "gap": "8px", "padding": "12px 20px", "borderTop": "1px solid var(--glass-line-soft)", "background": "var(--glass-2)", "flexShrink": 0}),
         ]),
         dcc.Store(id="store-ai-history", data=[]),
         dcc.Store(id="store-ai-redirect", data=None),
@@ -312,9 +312,9 @@ def _render_history(history):
     for msg in history:
         role = msg.get("role")
         if role == "user":
-            children.append(html.Div([html.Div(msg["content"], style={"background": "var(--c-primary)", "color": "#fff", "padding": "10px 14px", "borderRadius": "12px 12px 4px 12px", "maxWidth": "75%", "fontSize": "13px"})], style={"display": "flex", "justifyContent": "flex-end", "marginBottom": "12px"}))
+            children.append(html.Div([html.Div(msg["content"], className="bubble-user")], style={"display": "flex", "justifyContent": "flex-end", "marginBottom": "12px"}))
         elif role == "assistant":
-            children.append(html.Div([html.Div(msg["content"], style={"background": "var(--c-surface)", "border": "1px solid var(--c-border)", "padding": "12px 16px", "borderRadius": "12px 12px 12px 4px", "maxWidth": "85%", "fontSize": "13px", "lineHeight": "1.7", "whiteSpace": "pre-wrap"})], style={"display": "flex", "justifyContent": "flex-start", "marginBottom": "12px"}))
+            children.append(html.Div([html.Div(msg["content"], className="bubble-bot")], style={"display": "flex", "justifyContent": "flex-start", "marginBottom": "12px"}))
         elif role == "plan_card":
             d = msg["data"]; status = d.get("status", "pending")
             steps_ui = [html.Li(f"Step {i+1}: {s.get('name')}", style={"fontSize": "12px", "marginBottom": "4px"}) for i, s in enumerate(d.get("steps", []))]
@@ -333,5 +333,5 @@ def _render_history(history):
                 ], style={"display": "flex", "gap": "8px"}))
             elif status == "approved":
                 card_body.append(html.Div("✅ 已批准", style={"color": "var(--c-secondary)", "fontWeight": "600", "textAlign": "center"}))
-            children.append(html.Div(card_body, style={"background": "var(--c-surface)", "border": "1px solid var(--c-border)", "borderRadius": "8px", "padding": "16px", "maxWidth": "80%", "marginBottom": "16px", "boxShadow": "var(--shadow-sm)"}))
+            children.append(html.Div(card_body, className="plan-card"))
     return children

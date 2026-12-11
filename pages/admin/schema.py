@@ -70,9 +70,9 @@ layout = html.Div([
         html.Div(id="sc-table", className="surface-card-body"),
     ]),
 
-    html.Div(style={"border": "1px solid #fca5a5",
+    html.Div(style={"border": "1px solid var(--c-danger-border)",
                     "borderRadius": "10px",
-                    "background": "#fff8f8",
+                    "background": "var(--c-danger-soft)",
                     "padding": "20px"}, children=[
         html.Div([
             html.I(className="bi bi-exclamation-octagon-fill me-2"),
@@ -83,7 +83,7 @@ layout = html.Div([
                   "marginBottom": "12px"}),
         html.P("重新初始化将删除并重建全部 Neo4j 约束与索引，"
                "执行期间数据库短暂锁定（约 30 秒）。",
-               style={"fontSize": "12px", "color": "#6B7280",
+               style={"fontSize": "12px", "color": "var(--c-text-muted)",
                       "marginBottom": "16px"}),
         html.Button(
             [html.I(className="bi bi-arrow-repeat me-1"),

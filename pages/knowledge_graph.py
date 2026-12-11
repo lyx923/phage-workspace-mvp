@@ -6,36 +6,13 @@ from dash import (html, dcc, Input, Output, State,
 import dash_bootstrap_components as dbc
 
 from data_access.queries import _run
+from glass_theme import (NODE_COLORS, cy_base_styles,
+                         cy_node_color_rules, TEXT_MUTED)
 
 cyto.load_extra_layouts()
 dash.register_page(__name__, path="/knowledge-graph", name="知识图谱")
 
-# ============================================================
-# 节点配色（v0.7 新增 3 种节点）
-# ============================================================
-NODE_COLORS = {
-    "Phage":                    "#1B6CA8",
-    "Pathogen":                 "#DC2626",
-    "HostStrain":               "#0D9373",
-    "LysisAssay":               "#8B5CF6",
-    "ClinicalCase":             "#F59E0B",
-    "ScientificEvidencePackage":"#0891B2",
-    "KnowledgeReuseEvent":      "#EC4899",
-    "IntelligenceEvent":        "#6366F1",
-    "IntelligenceProduct":      "#7C3AED",
-    "DecisionRecord":           "#D97706",
-    "AuditEvent":               "#64748B",
-    "Organization":             "#374151",
-    "SourceArtifact":           "#94A3B8",
-    "OntologyModule":           "#4B5563",
-    "Review":                   "#8B5CF6",
-    "EngineeringStrategy":      "#059669",
-    "EngineeredPhageConstruct": "#0EA5E9",
-    # v0.7 新增
-    "EnzymeGene":               "#7C3AED",
-    "BiofilmAssay":             "#DC2626",
-    "ExperimentBatch":          "#6B7280",
-}
+# 节点配色统一取自 glass_theme.py（与 theme.css 令牌同步）
 
 # ============================================================
 # 静态 Ontology 结构图（加入 v0.7 关系）
@@ -95,67 +72,9 @@ ONTOLOGY_ELEMENTS = [
 
 
 def _build_stylesheet():
-    styles = [
-        {
-            "selector": "node",
-            "style": {
-                "label": "data(label)",
-                "font-size": "10px",
-                "font-family": "Inter, PingFang SC, sans-serif",
-                "font-weight": "600",
-                "color": "#1E293B",
-                "text-valign": "center",
-                "text-halign": "center",
-                "text-wrap": "wrap",
-                "text-max-width": "70px",
-                "width": "52px",
-                "height": "52px",
-                "border-width": "2px",
-                "border-color": "#E2E8F0",
-                "background-color": "#94A3B8",
-            },
-        },
-        {
-            "selector": "node:selected",
-            "style": {
-                "border-width": "3px",
-                "border-color": "#1B6CA8",
-                "box-shadow": "0 0 0 4px rgba(27,108,168,0.2)",
-            },
-        },
-        {
-            "selector": "edge",
-            "style": {
-                "width": 1.5,
-                "line-color": "#CBD5E1",
-                "target-arrow-color": "#CBD5E1",
-                "target-arrow-shape": "triangle",
-                "curve-style": "bezier",
-                "label": "data(label)",
-                "font-size": "8px",
-                "color": "#94A3B8",
-                "text-rotation": "autorotate",
-                "text-background-color": "white",
-                "text-background-opacity": 0.8,
-                "text-background-padding": "2px",
-            },
-        },
-        {
-            "selector": "edge:selected",
-            "style": {"line-color": "#1B6CA8",
-                      "target-arrow-color": "#1B6CA8",
-                      "width": 2.5},
-        },
-    ]
-    for ntype, color in NODE_COLORS.items():
-        styles.append({
-            "selector": f'node[id="{ntype}"]',
-            "style": {
-                "background-color": color,
-                "color": "#FFFFFF",
-                "border-color": color,
-            },
-        })
+    """基础样式 + 节点分色规则全部来自 glass_theme.py，改外观只需改那一处。"""
+    styles = cy_base_styles()
+    styles.extend(cy_node_color_rules(NODE_COLORS))
     return styles
 
 
@@ -289,21 +208,30 @@ layout = html.Div([
                 labelStyle={"marginRight": "16px", "fontSize": "13px",
                             "cursor": "pointer"},
             ),
-            html.Div(style={"flex": "1"}),
-            html.Span("布局：", style={"fontSize": "13px",
-                                       "color": "var(--c-text-secondary)"}),
-            dcc.Dropdown(
-                id="kg-layout-algo",
-                options=[
-                    {"label": "力导向 (cose)",       "value": "cose"},
-                    {"label": "层次 (dagre)",        "value": "dagre"},
-                    {"label": "同心圆 (concentric)", "value": "concentric"},
-                    {"label": "网格 (grid)",         "value": "grid"},
-                    {"label": "圆形 (circle)",       "value": "circle"},
-                ],
-                value="cose", clearable=False,
-                style={"width": "200px", "fontSize": "13px"},
-            ),
+            html.Div(style={"flex": "1", "minWidth": "20px"}),
+            # ★ 彻底修复：改用 dbc.Select，避开 dcc.Dropdown 新版内部渲染 bug
+            html.Div(style={
+                "display": "flex", "alignItems": "center", "gap": "8px", 
+                "flexShrink": 0
+            }, children=[
+                html.Span("布局：", style={"fontSize": "13px", "color": "var(--c-text-secondary)", "whiteSpace": "nowrap"}),
+                html.Div(
+                    dbc.Select(
+                        id="kg-layout-algo",
+                        options=[
+                            {"label": "力导向 (cose)",       "value": "cose"},
+                            {"label": "层次 (dagre)",        "value": "dagre"},
+                            {"label": "同心圆 (concentric)", "value": "concentric"},
+                            {"label": "网格 (grid)",         "value": "grid"},
+                            {"label": "圆形 (circle)",       "value": "circle"},
+                        ],
+                        value="cose",
+                        # 通过内联样式直接覆盖高度和边距，完美融入
+                        style={"fontSize": "13px", "height": "38px", "padding": "0 12px", "cursor": "pointer"}
+                    ),
+                    style={"width": "160px"}
+                ),
+            ]),
         ]),
     ]),
 
@@ -321,7 +249,7 @@ layout = html.Div([
                     layout={"name": "cose", "animate": True,
                             "animationDuration": 500},
                     style={"width": "100%", "height": "720px",
-                           "background": "#FAFBFC"},
+                           "background": "var(--glass-3)"},
                     minZoom=0.3, maxZoom=2.5,
                 ),
             ]),
@@ -373,7 +301,7 @@ def cb_update_graph(view_mode, layout_algo, _relayout):
     
     if not elements:
         empty_tip_ui = [
-            html.I(className="bi bi-inbox", style={"fontSize": "48px", "color": "var(--c-border)", "marginBottom": "16px"}),
+            html.I(className="bi bi-inbox", style={"fontSize": "48px", "color": "var(--c-text-muted)", "marginBottom": "16px"}),
             html.Div("暂无相关图谱数据", style={"fontSize": "16px", "fontWeight": "600", "color": "var(--c-text-muted)"}),
             html.Div("请先去「科学域 -> 噬菌体库」录入带有亲本和酶基因的工程化噬菌体", style={"fontSize": "13px", "color": "var(--c-text-muted)", "marginTop": "8px"})
         ]
@@ -402,7 +330,7 @@ def cb_node_detail(node_data):
     node_label = node_data.get("label", node_id)
     node_layer = node_data.get("layer", "—")
     
-    color = NODE_COLORS.get(node_id, "#64748B")
+    color = NODE_COLORS.get(node_id, TEXT_MUTED)
     if node_id not in NODE_COLORS:
         if "IntelligenceEvent" in node_layer: color = NODE_COLORS["IntelligenceEvent"]
         elif "Organization" in node_layer: color = NODE_COLORS["Organization"]
@@ -432,7 +360,7 @@ def cb_node_detail(node_data):
         prop_rows.append(html.Div([
             html.Span(str(k), style={"color": "var(--c-text-muted)", "fontWeight": "500"}),
             html.Span(str(v)[:60], style={"fontFamily": "monospace", "textAlign": "right", "wordBreak": "break-all"}),
-        ], style={"display": "flex", "justifyContent": "space-between", "padding": "6px 0", "borderBottom": "1px solid var(--c-border)", "fontSize": "12px", "gap": "8px"}))
+        ], style={"display": "flex", "justifyContent": "space-between", "padding": "7px 0", "borderBottom": "1px solid var(--glass-line-soft)", "fontSize": "12px", "gap": "8px"}))
 
     if not prop_rows:
         prop_rows = [html.Div("（静态 Ontology 节点，无实例属性）", style={"color": "var(--c-text-muted)", "fontSize": "12px", "padding": "12px 0", "textAlign": "center"})]
@@ -440,8 +368,8 @@ def cb_node_detail(node_data):
     return [
         html.Div(style={"background": color, "borderRadius": "8px", "padding": "12px 16px", "marginBottom": "16px"},
                  children=[
-                     html.Div(node_label, style={"color": "#fff", "fontWeight": "700", "fontSize": "16px"}),
-                     html.Div(f"层：{node_layer}", style={"color": "rgba(255,255,255,0.75)", "fontSize": "12px", "marginTop": "3px"}),
+                     html.Div(node_label, style={"color": "var(--c-on-primary)", "fontWeight": "700", "fontSize": "16px"}),
+                     html.Div(f"层：{node_layer}", style={"color": "var(--c-on-primary-soft)", "fontSize": "12px", "marginTop": "3px"}),
                  ]),
         html.Div(prop_rows),
     ]

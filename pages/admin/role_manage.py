@@ -157,7 +157,7 @@ def _make_perm_card(role_key, page_name, page_data, my_perms):
                 value=menu_checked,
                 style={"marginBottom": "0", "fontSize": "13px", "fontWeight": "600", "color": "var(--c-primary)"}
             )
-        ], className="d-flex justify-content-between align-items-center py-2", style={"backgroundColor": "#F8FAFC"}),
+        ], className="d-flex justify-content-between align-items-center py-2", style={"backgroundColor": "var(--c-sunken)"}),
         
         dbc.CardBody([
             dcc.Checklist(

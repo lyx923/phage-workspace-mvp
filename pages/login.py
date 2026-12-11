@@ -21,6 +21,7 @@ layout = html.Div(
             html.Div(className="login-header", children=[
                 html.Div("AI", className="login-logo"),
                 html.H2("AI 精准抗感染平台", className="login-title"),
+                html.P("知识图谱 · 智能问答 · 实验验证", className="login-subtitle"),
             ]),
             html.Div(className="login-body", children=[
                 html.Div(className="login-field", children=[
@@ -46,6 +47,9 @@ layout = html.Div(
                     id="btn-login", className="login-submit", n_clicks=0,
                 ),
                 html.Div(id="login-feedback", className="login-feedback"),
+            ]),
+            html.Div(className="login-footer", children=[
+                "安全访问 · 受控 Agent 平台 ", html.Span("v0.8", className="login-code"),
             ]),
         ]),
     ],

@@ -72,21 +72,89 @@ def _render_audit_row(a):
         html.Span(_safe_ts(a.get("timestamp")), style={"fontSize": "12px", "color": "var(--c-text-muted)", "fontFamily": "monospace", "whiteSpace": "nowrap", "marginLeft": "12px"}),
     ], className="audit-row")
 
-def _build_trend_chart(days, vals):
+# ---------- 图表统一外观 ----------
+_CHART_H = 272
+_CHART_FONT = "Inter, PingFang SC, -apple-system, 'Segoe UI', sans-serif"
+_C_GRID = "rgba(120, 155, 170, 0.15)"
+_C_AXIS = "rgba(120, 155, 170, 0.26)"
+_C_TICK = "rgba(91, 116, 128, 0.88)"
+_C_TEXT = "#5B7480"
+_C_EMPTY = "#4F6B77"
+_C_SERIES = ["#0F8F76", "#1B6CA8", "#10B981", "#E0A03C", "#8B5CF6", "#D8526B"]
+
+
+def _chart_base(fig, height=_CHART_H, x_grid=False, y_grid=True,
+                x_title=None, y_title=None, legend=True,
+                x_extra=None, y_extra=None):
+    """所有图表共用底板：全透明纸面/绘图区 + 极细网格 + 统一字体。
+    透明底是嵌进玻璃卡片的前提，否则会露出 Plotly 默认的灰蓝色块。"""
+    fig.update_layout(
+        height=height,
+        margin=dict(l=0, r=8, t=28 if legend else 12, b=0),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=_CHART_FONT, size=11, color=_C_TEXT),
+        colorway=_C_SERIES,
+        hoverlabel=dict(bgcolor="rgba(255,255,255,0.97)",
+                        bordercolor="rgba(120,155,170,0.30)",
+                        font=dict(family=_CHART_FONT, size=11, color="#1B3440")),
+        showlegend=legend,
+        xaxis=dict(title=x_title, showgrid=x_grid, gridcolor=_C_GRID,
+                   gridwidth=1, zeroline=False, linecolor=_C_AXIS,
+                   ticks="outside", ticklen=3, tickcolor="rgba(0,0,0,0)",
+                   tickfont=dict(size=10, color=_C_TICK)),
+        yaxis=dict(title=y_title, showgrid=y_grid, gridcolor=_C_GRID,
+                   gridwidth=1, zeroline=False, linecolor="rgba(0,0,0,0)",
+                   ticks="",
+                   tickfont=dict(size=10, color=_C_TICK)),
+    )
+    if legend:
+        fig.update_layout(legend=dict(orientation="h", yanchor="bottom", y=1.02,
+                                      xanchor="right", x=1, font=dict(size=10, color=_C_TEXT),
+                                      bgcolor="rgba(0,0,0,0)"))
+    if x_extra: fig.update_xaxes(**x_extra)
+    if y_extra: fig.update_yaxes(**y_extra)
+    return fig
+
+
+def _empty_chart(message, height=_CHART_H):
+    """空态：干净的透明底 + 居中文案，坐标轴全部隐藏。
+    避免 Plotly 在没有 trace 时回落到默认模板（灰蓝绘图区 + 满屏网格）。"""
     fig = go.Figure()
+    fig.update_layout(
+        height=height,
+        margin=dict(l=0, r=0, t=8, b=0),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        showlegend=False,
+        xaxis=dict(visible=False, showgrid=False),
+        yaxis=dict(visible=False, showgrid=False),
+        annotations=[dict(text=message, showarrow=False, x=0.5, y=0.5,
+                          xref="paper", yref="paper", align="center",
+                          font=dict(family=_CHART_FONT, size=13, color=_C_EMPTY))],
+    )
+    return fig
+
+
+def _build_trend_chart(days, vals):
     if not days:
         days = [(datetime.now() - timedelta(days=i)).strftime("%m/%d") for i in range(6, -1, -1)]
         vals = [0] * 7
+    if not any(vals or []):
+        # 全 0 时画贴底平线会得到 -1~1 的空轴，视觉上像坏图，直接给空态
+        return _empty_chart("近 7 日暂无新增噬菌体入库")
+    fig = go.Figure()
     fig.add_trace(go.Scatter(x=days, y=vals, mode="lines+markers", name="噬菌体",
-        line=dict(color="#1B6CA8", width=2), marker=dict(size=5), fill="tozeroy", fillcolor="rgba(27,108,168,0.08)"))
-    fig.update_layout(height=260, margin=dict(l=0, r=0, t=8, b=0), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        showlegend=False, xaxis=dict(showgrid=False, tickfont=dict(size=11, color="#94A3B8")),
-        yaxis=dict(showgrid=True, gridcolor="#E2E8F0", tickfont=dict(size=11, color="#94A3B8"), zeroline=False))
-    return fig
+        line=dict(color="#0F8F76", width=3, shape="spline", smoothing=0.6),
+        marker=dict(size=7, color="#10B981", line=dict(width=2, color="rgba(255,255,255,0.9)")),
+        fill="tozeroy", fillcolor="rgba(16,185,129,0.14)"))
+    return _chart_base(fig, legend=False, x_grid=False, y_grid=True,
+                       y_extra=dict(rangemode="tozero"))
 
 def _build_eop_bar(rows):
-    fig = go.Figure()
-    if not rows: return fig
+    if not rows:
+        return _empty_chart("暂无裂解实验数据 · 录入 LysisAssay（EOP）后自动生成")
+
     wt_x, wt_y, eng_x, eng_y = [], [], [], []
     for r in rows:
         if r.get("is_engineered"):
@@ -95,21 +163,17 @@ def _build_eop_bar(rows):
         else:
             wt_x.append(r.get("host_label", "Unknown"))
             wt_y.append(r.get("eop_value", 0))
-            
-    fig.add_trace(go.Bar(x=wt_x, y=wt_y, name="野生型 (WT)", marker_color="#94A3B8"))
-    fig.add_trace(go.Bar(x=eng_x, y=eng_y, name="编辑型 (Eng)", marker_color="#F59E0B"))
-    fig.update_layout(
-        barmode='group', height=260, margin=dict(l=0, r=0, t=20, b=0),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(showgrid=False, tickfont=dict(size=10)),
-        yaxis=dict(title="EOP", showgrid=True, gridcolor="#E2E8F0"),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-    )
-    return fig
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=wt_x, y=wt_y, name="野生型 (WT)",
+        marker=dict(color="rgba(23,43,51,0.82)", line=dict(color="rgba(255,255,255,0.55)", width=1))))
+    fig.add_trace(go.Bar(x=eng_x, y=eng_y, name="编辑型 (Eng)",
+        marker=dict(color="#10B981", line=dict(color="rgba(255,255,255,0.7)", width=1))))
+    fig.update_layout(barmode="group", bargap=0.34, bargroupgap=0.08)
+    return _chart_base(fig, y_title="EOP", x_grid=False, y_grid=True, legend=True)
 
 def _build_od_line(rows):
     fig = go.Figure()
-    if not rows: return fig
     for r in rows:
         od_str = r.get("od_timeseries")
         if not od_str: continue
@@ -118,21 +182,20 @@ def _build_od_line(rows):
             times = [d["t_h"] for d in data]
             ods = [d["od"] for d in data]
             name = f"{'Eng' if r.get('is_engineered') else 'WT'}-{r.get('phage_name','')}"
-            fig.add_trace(go.Scatter(x=times, y=ods, mode="lines+markers", name=name, line=dict(width=2)))
-        except: pass
-    fig.update_layout(
-        height=260, margin=dict(l=0, r=0, t=20, b=0),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(title="时间 (h)", showgrid=True, gridcolor="#E2E8F0"),
-        yaxis=dict(title="OD600", showgrid=True, gridcolor="#E2E8F0"),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-    )
-    return fig
+            fig.add_trace(go.Scatter(x=times, y=ods, mode="lines+markers", name=name,
+                line=dict(width=2.6, shape="spline", smoothing=0.5),
+                marker=dict(size=5, line=dict(width=1.5, color="rgba(255,255,255,0.85)"))))
+        except Exception:
+            pass
+    if not fig.data:
+        return _empty_chart("暂无溶菌曲线数据 · 录入 OD600 时间序列后自动生成")
+    return _chart_base(fig, x_title="时间 (h)", y_title="OD600",
+                       x_grid=False, y_grid=True, legend=True)
 
 def _build_biofilm_bar(rows):
-    fig = go.Figure()
-    if not rows: return fig
-    
+    if not rows:
+        return _empty_chart("暂无生物膜实验数据 · 完成 BiofilmAssay 后自动生成")
+
     CTYPE_MAP = {
         "engineered_phage": "🧬 工程化",
         "wild_type_phage": "🦠 野生型",
@@ -140,24 +203,22 @@ def _build_biofilm_bar(rows):
         "blank": "⚪ 空白对照"
     }
     names = [
-        f"{CTYPE_MAP.get(r.get('control_type'), r.get('control_type') or '未知')} - {str(r.get('phage_id', 'Blank'))[:8]}" 
+        f"{CTYPE_MAP.get(r.get('control_type'), r.get('control_type') or '未知')} - {str(r.get('phage_id', 'Blank'))[:8]}"
         for r in rows
     ]
-    
+
     vals = [r.get("biofilm_reduction_pct", 0) for r in rows]
-    colors = ["#0D9373" if v > 80 else "#F59E0B" if v > 50 else "#DC2626" for v in vals]
-    
-    fig.add_trace(go.Bar(
-        x=vals, y=names, orientation='h', 
-        marker_color=colors, text=[f"{v}%" for v in vals], textposition='auto'
+    colors = ["#10B981" if v > 80 else "#E0A03C" if v > 50 else "#D8526B" for v in vals]
+
+    fig = go.Figure(go.Bar(
+        x=vals, y=names, orientation="h",
+        marker=dict(color=colors, line=dict(color="rgba(255,255,255,0.65)", width=1)),
+        text=[f"{v}%" for v in vals], textposition="outside",
+        textfont=dict(size=10, color=_C_TEXT), cliponaxis=False,
     ))
-    fig.update_layout(
-        height=260, margin=dict(l=0, r=0, t=20, b=0),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(title="消除率 (%)", showgrid=True, gridcolor="#E2E8F0", range=[0, 105]),
-        yaxis=dict(autorange="reversed", tickfont=dict(size=11))
-    )
-    return fig
+    return _chart_base(fig, x_title="消除率 (%)", x_grid=True, y_grid=False, legend=False,
+                       x_extra=dict(range=[0, 112]),
+                       y_extra=dict(autorange="reversed"))
 
 def _le_badge(state, label, count=None):
     icon_map = {"verified": "bi bi-check-circle-fill", "progress": "bi bi-arrow-repeat", "pending":  "bi bi-hourglass-split"}
@@ -254,7 +315,7 @@ layout = html.Div([
     dcc.Store(id="audit-page", data=1),
     dcc.Store(id="audit-scroll-hook", data=0),
     dcc.Interval(id="interval-dashboard", interval=7_200_000, n_intervals=0),
-])
+], className="dashboard-page")
 
 @callback(
     Output("dash-header-actions", "children"),
@@ -296,7 +357,8 @@ def cb_refresh(_, __):
         s = dashboard_stats()
     except Exception as e:
         traceback.print_exc()
-        return (dbc.Alert(f"加载失败：{e}", color="danger"), "", go.Figure(), go.Figure(), go.Figure(), go.Figure(), "")
+        return (dbc.Alert(f"加载失败：{e}", color="danger"), "",
+                *[_empty_chart("数据加载失败 · 请检查图数据库连接") for _ in range(4)], "")
 
     kpis = dbc.Row(className="g-3", children=[
         dbc.Col(kpi_card("噬菌体", s.get("phages", 0), "bi bi-virus", theme="blue", href="/scientific/phage-library"), md=3),
@@ -318,7 +380,7 @@ def cb_refresh(_, __):
             color = "success" if pct >= 80 else "warning" if pct >= 40 else "danger"
             return html.Div([
                 html.Div([html.Span(label, style={"fontWeight": "600", "fontSize": "13px"}), html.Span(f"{done} / {total}", style={"float": "right", "fontSize": "12px", "color": "var(--c-text-muted)"})], className="mb-1"),
-                dbc.Progress(value=pct, color=color, style={"height": "8px"}),
+                dbc.Progress(value=pct, color=color, style={"height": "8px", "borderRadius": "999px"}),
             ], className="mb-3")
 
         progress_ui = [
@@ -342,7 +404,8 @@ def cb_refresh(_, __):
         eop_fig = _build_eop_bar(assay_rows)
         od_fig = _build_od_line(assay_rows)
     except Exception:
-        eop_fig, od_fig = go.Figure(), go.Figure()
+        eop_fig = _empty_chart("暂无裂解实验数据")
+        od_fig = _empty_chart("暂无溶菌曲线数据")
 
     try:
         bio_rows = _run("""
@@ -355,7 +418,7 @@ def cb_refresh(_, __):
         """)
         bio_fig = _build_biofilm_bar(bio_rows)
     except Exception:
-        bio_fig = go.Figure()
+        bio_fig = _empty_chart("暂无生物膜实验数据")
 
     try:
         days, vals = phage_trend_7d()

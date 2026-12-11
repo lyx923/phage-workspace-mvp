@@ -144,7 +144,7 @@ layout = html.Div([
         children=[
             dbc.ModalHeader(dbc.ModalTitle("修改项目状态")),
             dbc.ModalBody([
-                html.Div(id="dp-status-info", style={"marginBottom": "20px", "background": "#F8FAFC", "padding": "16px", "borderRadius": "8px"}),
+                html.Div(id="dp-status-info", style={"marginBottom": "20px", "background": "var(--c-sunken)", "padding": "16px", "borderRadius": "8px"}),
                 dbc.Row([
                     dbc.Label("新状态", width=3),
                     dbc.Col(dbc.Select(id="dp-status-select", options=STATUS_OPTIONS, value="active"), width=9)

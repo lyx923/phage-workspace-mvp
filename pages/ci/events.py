@@ -360,9 +360,9 @@ def toggle_monitor_modal(n):
         items.append(
             html.Div([
                 html.Span(s['label'] or s['url'], style={"fontWeight": "600"}),
-                html.Span(s['url'], style={"fontSize": "12px", "color": "#888", "marginLeft": "10px"}),
+                html.Span(s['url'], style={"fontSize": "12px", "color": "var(--c-text-muted)", "marginLeft": "10px"}),
                 html.Button("删除", id={"type": "btn-del-monitor", "index": s['source_id']}, className="btn-danger-custom", style={"float": "right", "padding": "2px 8px", "fontSize": "12px"})
-            ], style={"padding": "8px 0", "borderBottom": "1px solid #eee"})
+            ], style={"padding": "8px 0", "borderBottom": "1px solid var(--c-divider)"})
         )
     return True, html.Div(items)
 
@@ -386,9 +386,9 @@ def add_monitor_url(n, url):
             items.append(
                 html.Div([
                     html.Span(s['label'] or s['url'], style={"fontWeight": "600"}),
-                    html.Span(s['url'], style={"fontSize": "12px", "color": "#888", "marginLeft": "10px"}),
+                    html.Span(s['url'], style={"fontSize": "12px", "color": "var(--c-text-muted)", "marginLeft": "10px"}),
                     html.Button("删除", id={"type": "btn-del-monitor", "index": s['source_id']}, className="btn-danger-custom", style={"float": "right", "padding": "2px 8px", "fontSize": "12px"})
-                ], style={"padding": "8px 0", "borderBottom": "1px solid #eee"})
+                ], style={"padding": "8px 0", "borderBottom": "1px solid var(--c-divider)"})
             )
         return "", html.Div(items)
     except Exception as e:
@@ -414,9 +414,9 @@ def del_monitor_url(n_clicks_list):
             items.append(
                 html.Div([
                     html.Span(s['label'] or s['url'], style={"fontWeight": "600"}),
-                    html.Span(s['url'], style={"fontSize": "12px", "color": "#888", "marginLeft": "10px"}),
+                    html.Span(s['url'], style={"fontSize": "12px", "color": "var(--c-text-muted)", "marginLeft": "10px"}),
                     html.Button("删除", id={"type": "btn-del-monitor", "index": s['source_id']}, className="btn-danger-custom", style={"float": "right", "padding": "2px 8px", "fontSize": "12px"})
-                ], style={"padding": "8px 0", "borderBottom": "1px solid #eee"})
+                ], style={"padding": "8px 0", "borderBottom": "1px solid var(--c-divider)"})
             )
         return html.Div(items)
     except Exception:

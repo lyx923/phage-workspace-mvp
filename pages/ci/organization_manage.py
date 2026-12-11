@@ -58,7 +58,7 @@ layout = html.Div([
 
     html.Div(id="org-feedback", style={"marginBottom": "16px"}),
 
-    dbc.Card(className="mb-3 shadow-sm", children=[
+    dbc.Card(className="mb-3 org-glass-panel org-search-panel", children=[
         dbc.CardBody([
             dbc.Row([
                 dbc.Col([
@@ -74,7 +74,7 @@ layout = html.Div([
         ])
     ]),
 
-    html.Div(className="surface-card", children=[
+    html.Div(className="surface-card org-glass-panel org-grid-panel", children=[
         dag.AgGrid(
             id="org-grid", columnDefs=ORG_COLUMNS, rowData=[],
             dashGridOptions={"pagination": True, "paginationPageSize": 20, "domLayout": "autoHeight"},
@@ -83,7 +83,8 @@ layout = html.Div([
     ]),
 
     dbc.Offcanvas(
-        id="org-edit-drawer", title="组织信息", placement="end", is_open=False, style={"width": "450px"},
+        id="org-edit-drawer", title="组织信息", placement="end", is_open=False,
+        className="org-glass-drawer", style={"width": "450px"},
         children=[
             dcc.Store(id="store-org-edit-id"),
             dbc.Label("规范名称 *", style={"fontWeight": "bold"}),
@@ -111,7 +112,7 @@ layout = html.Div([
     ),
 
     dbc.Modal(
-        id="org-delete-modal", is_open=False, centered=True,
+        id="org-delete-modal", is_open=False, centered=True, className="org-glass-modal",
         children=[
             dbc.ModalHeader(dbc.ModalTitle("确认删除组织"), style={"color": "var(--c-danger)"}),
             dbc.ModalBody("确定要删除该组织吗？如果该组织已有关联的事件或关系，删除操作将被阻断以防破坏数据完整性。"),
@@ -122,7 +123,7 @@ layout = html.Div([
         ]
     ),
     dcc.Store(id="store-org-delete-id"),
-])
+], className="org-management-page")
 
 def _query_orgs(keyword=None):
     driver = get_driver()

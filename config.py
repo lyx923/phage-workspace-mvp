@@ -74,6 +74,25 @@ class Config:
     FILE_STORAGE_BACKEND = os.getenv("FILE_STORAGE_BACKEND", "local")
     FILE_STORAGE_PATH = os.getenv("FILE_STORAGE_PATH", "./uploads")
 
+    # ============================================================
+    # 皮肤 / 外观配置（集中开关：改这里即可换全站默认皮肤）
+    #   · SKIN_DEFAULT 也可由环境变量覆盖： APP_SKIN=dark python app.py
+    #   · SKINS 增删一项，状态栏的切换按钮会自动同步（id / 名称 / 图标 / 代表色 / 说明）；
+    #     每套皮肤的具体配色写在 assets/theme.css 末尾「皮肤包」章节里。
+    #   · SKIN_USER_SWITCH=False 时隐藏界面切换器，全站锁定为 SKIN_DEFAULT。
+    #   · 用户在界面上的选择保存在浏览器 localStorage，刷新后保持。
+    # ============================================================
+    SKINS = (
+        ("frost",   "晨光磨砂", "bi-sun",           "#E7C9A0", "暖调虚化背景 · 半透明乳白玻璃（默认）"),
+        ("crystal", "通透水晶", "bi-droplet",       "#9BD2DC", "冷调雾蓝 · 更高通透度与背景模糊"),
+        ("dark",    "深夜玻璃", "bi-moon-stars",    "#1B3440", "深色背景 · 半透明暗玻璃 · 翡翠高亮"),
+        ("paper",   "极简素白", "bi-file-earmark",  "#F2F5F4", "浅灰实底 · 近乎实色白卡 · 低模糊，适合投屏与长时阅读"),
+    )
+    SKIN_IDS = tuple([row[0] for row in SKINS])
+    _skin_env = (os.getenv("APP_SKIN") or "frost").strip().lower()
+    SKIN_DEFAULT = _skin_env if _skin_env in SKIN_IDS else "frost"
+    SKIN_USER_SWITCH = os.getenv("SKIN_USER_SWITCH", "true").lower() == "true"
+
     # 应用设置
     DEBUG_MODE = os.getenv("DEBUG", "false").lower() == "true"
     PORT = int(os.getenv("PORT", "8501"))

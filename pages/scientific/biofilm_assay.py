@@ -45,7 +45,7 @@ COLUMNS = [
     {"field": "ctype_cn", "headerName": "处理类型", "flex": 1, "minWidth": 150},
     {"field": "host_strain_id", "headerName": "宿主菌", "width": 150},
     {"field": "phage_id", "headerName": "噬菌体", "width": 150},
-    {"field": "biofilm_reduction_pct", "headerName": "消除率 %", "width": 110, "type": "numericColumn", "cellStyle": {"fontWeight": "bold", "color": "#0D9373"}},
+    {"field": "biofilm_reduction_pct", "headerName": "消除率 %", "width": 110, "type": "numericColumn", "cellStyle": {"fontWeight": "bold", "color": "var(--c-primary)"}},
     {"field": "biofilm_residual_od", "headerName": "残留 OD", "width": 100, "type": "numericColumn"},
     {"field": "moi", "headerName": "MOI", "width": 80},
     {"field": "treatment_duration_h", "headerName": "时长(h)", "width": 90},

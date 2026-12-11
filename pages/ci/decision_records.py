@@ -108,7 +108,7 @@ layout = html.Div([
             ]),
             html.Div(id="dr-step-2", style={"display": "none"}, children=[
                 html.Hr(),
-                html.Div(id="dr-brief-content", style={"background": "#F8FAFC", "padding": "20px", "borderRadius": "8px", "border": "1px solid #E2E8F0", "marginBottom": "24px", "maxHeight": "400px", "overflowY": "auto"}),
+                html.Div(id="dr-brief-content", style={"background": "var(--c-sunken)", "padding": "20px", "borderRadius": "8px", "border": "1px solid var(--c-border)", "marginBottom": "24px", "maxHeight": "400px", "overflowY": "auto"}),
                 html.H6("第二步：填写决策内容", style={"fontWeight": "600", "marginBottom": "16px"}),
                 dbc.Form([
                     dbc.Row([dbc.Label("决策类型", width=3), dbc.Col(dbc.Select(id="dr-form-type", options=DECISION_TYPE_OPTIONS, value="monitor"), width=9)], className="mb-3"),
@@ -126,7 +126,7 @@ layout = html.Div([
     dbc.Offcanvas(
         id="dr-review-offcanvas", title="复盘决策结果", placement="end", is_open=False, style={"width": "400px"},
         children=[
-            html.Div(id="dr-review-info", style={"marginBottom": "20px", "background": "#F8FAFC", "padding": "16px", "borderRadius": "8px"}),
+            html.Div(id="dr-review-info", style={"marginBottom": "20px", "background": "var(--c-sunken)", "padding": "16px", "borderRadius": "8px"}),
             dbc.Form([
                 dbc.Row([dbc.Label("修改结果", width=4), dbc.Col(dbc.Select(id="dr-review-outcome", options=OUTCOME_OPTIONS, value="pending"), width=8)], className="mb-4"),
                 html.Button([html.I(className="bi bi-check2-circle me-1"), "保存复盘结果"], id="btn-dr-review-save", className="btn-primary-custom w-100"),
@@ -369,7 +369,7 @@ def cb_view_brief(cell, row_data):
             ]),
             html.H6(f"关联组织: {row.get('org_name') or '未知'}", style={"marginBottom": "20px"}),
             html.H6([html.I(className="bi bi-stars me-2"), "执行摘要"]),
-            html.Div(row.get("summary") or "无摘要", style={"background": "#F8FAFC", "padding": "12px", "borderRadius": "6px", "marginBottom": "20px", "fontSize": "13px"}),
+            html.Div(row.get("summary") or "无摘要", style={"background": "var(--c-sunken)", "padding": "12px", "borderRadius": "6px", "marginBottom": "20px", "fontSize": "13px"}),
             html.H6([html.I(className="bi bi-exclamation-triangle me-2 text-danger"), "威胁"]),
             html.Ul([html.Li(t) for t in threats] if threats else [html.Li("无")], style={"fontSize": "13px"}),
             html.H6([html.I(className="bi bi-lightbulb me-2 text-success"), "机会"]),

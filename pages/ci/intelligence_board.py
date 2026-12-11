@@ -13,6 +13,8 @@ from data_access.queries import (
     list_programs_for_pipeline,
 )
 from auth import get_user_permissions
+from glass_theme import (chart_style, empty_figure, IMPACT_COLORS,
+                         INFO, TEXT_MUTED, GLASS_LINE)
 
 dash.register_page(__name__, path="/ci/intelligence-board", name="情报概览")
 
@@ -23,23 +25,17 @@ def _has_perm(perm_key):
     perms = get_user_permissions(user.get("username", ""))
     return perm_key in perms or "system:admin:all" in perms
 
-IMPACT_COLORS = {
-    "critical": "#991B1B",
-    "high":     "#DC2626",
-    "medium":   "#F59E0B",
-    "low":      "#0D9373",
-}
-
+# 影响等级配色统一取自 glass_theme.py
 STAGES = ["discovery", "preclinical", "phase_1", "phase_2", "phase_3", "commercial"]
 
 
 def _timeline_fig(events):
     if not events:
-        return go.Figure()
+        return empty_figure("暂无情报事件 · 录入事件后自动生成时间线", height=280)
     df = pd.DataFrame(events)
     df["event_date"] = pd.to_datetime(df["event_date"], errors="coerce")
     df = df.dropna(subset=["event_date"]).sort_values("event_date")
-    df["color"] = df["impact_level"].map(IMPACT_COLORS).fillna("#94A3B8")
+    df["color"] = df["impact_level"].map(IMPACT_COLORS).fillna(TEXT_MUTED)
 
     fig = go.Figure()
     fig.add_trace(go.Scatter(
@@ -47,41 +43,24 @@ def _timeline_fig(events):
         y=df["org_name"].fillna("未知"),
         mode="markers",
         marker=dict(size=12, color=df["color"],
-                    line=dict(width=2, color="white")),
+                    line=dict(width=2, color=GLASS_LINE)),
         text=df["title"],
         hovertemplate="<b>%{text}</b><br>%{x|%Y-%m-%d}<extra></extra>",
     ))
-    fig.update_layout(
-        height=280, margin=dict(l=0, r=0, t=8, b=0),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        xaxis=dict(showgrid=True, gridcolor="#E2E8F0",
-                   tickfont=dict(size=11, color="#94A3B8")),
-        yaxis=dict(showgrid=False,
-                   tickfont=dict(size=11, color="#64748B")),
-        hovermode="closest",
-    )
-    return fig
+    return chart_style(fig, height=280, x_grid=True, y_grid=False, legend=False)
 
 
 def _type_bar(events):
     if not events:
-        return go.Figure()
+        return empty_figure("暂无事件类型分布", height=280)
     df = pd.DataFrame(events)
     cnts = df["event_type"].value_counts().reset_index()
     cnts.columns = ["type", "count"]
     fig = go.Figure(go.Bar(
         x=cnts["count"], y=cnts["type"], orientation="h",
-        marker=dict(color="#1B6CA8"),
+        marker=dict(color=INFO),
     ))
-    fig.update_layout(
-        height=280, margin=dict(l=0, r=16, t=8, b=0),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        yaxis=dict(tickfont=dict(size=11)),
-        xaxis=dict(gridcolor="#E2E8F0"),
-    )
-    return fig
+    return chart_style(fig, height=280, x_grid=True, y_grid=False, legend=False)
 
 
 def _pipeline(programs):
@@ -203,7 +182,8 @@ def cb_load(_, __):
         programs = list_programs_for_pipeline(limit=100)
     except Exception as e:
         return (dbc.Alert(f"加载失败：{e}", color="danger"),
-                go.Figure(), go.Figure(), "")
+                empty_figure("数据加载失败 · 请检查图数据库连接"),
+                empty_figure("数据加载失败 · 请检查图数据库连接"), "")
 
     kpis = dbc.Row(className="g-3", children=[
         dbc.Col(kpi_card("情报事件总数", k["total_events"], "bi bi-broadcast",

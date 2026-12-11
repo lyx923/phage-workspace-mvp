@@ -69,8 +69,8 @@ layout = html.Div([
     html.Div(
         [html.I(className="bi bi-shield-lock-fill me-2"),
          "所有病例数据已通过去标识化处理，不含 PHI/PII，仅限沙箱环境使用。"],
-        style={"background": "#EFF6FF", "color": "#1E40AF",
-               "border": "1px solid #BFDBFE", "borderRadius": "8px",
+        style={"background": "var(--c-info-soft)", "color": "var(--c-info)",
+               "border": "1px solid var(--c-info-border)", "borderRadius": "8px",
                "padding": "12px 16px", "marginBottom": "16px",
                "fontSize": "13px"},
     ),
@@ -171,7 +171,7 @@ layout = html.Div([
         children=[
             dbc.ModalHeader(dbc.ModalTitle("修改临床结局")),
             dbc.ModalBody([
-                html.Div(id="cc-outcome-info", style={"marginBottom": "20px", "background": "#F8FAFC", "padding": "16px", "borderRadius": "8px"}),
+                html.Div(id="cc-outcome-info", style={"marginBottom": "20px", "background": "var(--c-sunken)", "padding": "16px", "borderRadius": "8px"}),
                 dbc.Row([
                     dbc.Label("新的结局描述", width=3),
                     dbc.Col([

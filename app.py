@@ -69,6 +69,42 @@ def _build_breadcrumb(pathname: str):
             items.append(html.Li(html.A(label, href=href, className="bc-link") if href else label, className="breadcrumb-item"))
     return html.Nav(html.Ol(items, className="breadcrumb mb-0"), className="breadcrumb-nav", **{"aria-label": "breadcrumb"})
 
+# ── 皮肤配置兼容层 ────────────────────────────────────────────────────────────
+# 若 config.py 尚未同步新版皮肤配置（旧版 Config 没有 SKINS 属性），用内置默认值兜底，
+# 保证 app 仍能启动。以 config.py 为准，这里只是向后兼容，不需要改。
+_DEFAULT_SKINS = (
+    ("frost",   "晨光磨砂", "bi-sun",          "#E7C9A0", "暖调虚化背景 · 半透明乳白玻璃（默认）"),
+    ("crystal", "通透水晶", "bi-droplet",      "#9BD2DC", "冷调雾蓝 · 更高通透度与背景模糊"),
+    ("dark",    "深夜玻璃", "bi-moon-stars",   "#1B3440", "深色背景 · 半透明暗玻璃 · 翡翠高亮"),
+    ("paper",   "极简素白", "bi-file-earmark", "#F2F5F4", "浅灰实底 · 近乎实色白卡 · 低模糊"),
+)
+SKINS = tuple(getattr(Config, "SKINS", None) or _DEFAULT_SKINS)
+SKIN_IDS = tuple(row[0] for row in SKINS)
+SKIN_DEFAULT = getattr(Config, "SKIN_DEFAULT", SKIN_IDS[0])
+if SKIN_DEFAULT not in SKIN_IDS:
+    SKIN_DEFAULT = SKIN_IDS[0]
+SKIN_USER_SWITCH = bool(getattr(Config, "SKIN_USER_SWITCH", True))
+
+def _build_skin_switch():
+    """状态栏右侧皮肤切换器：按钮由 SKINS 配置自动生成，增删皮肤只改 config.py。"""
+    if not SKIN_USER_SWITCH:
+        return []
+    cur = next((row[1] for row in SKINS if row[0] == SKIN_DEFAULT), "皮肤")
+    return [
+        html.Div(className="skin-switch", children=[
+            html.Span(
+                [html.I(className="bi bi-palette"),
+                 html.Span(cur, id="skin-current-label", className="skin-current-label")],
+                className="skin-switch-label",
+            ),
+            *[html.Button(
+                html.I(className=f"bi {icon}"), id=f"btn-skin-{sid}", className="skin-dot", n_clicks=0,
+                title=f"{label} · {desc}",
+                **{"data-skin": sid, "aria-label": f"切换到{label}"},
+            ) for sid, label, icon, swatch, desc in SKINS],
+        ]),
+    ]
+
 app.layout = html.Div(
     id="app-root", className="app-root",
     children=[
@@ -85,6 +121,13 @@ app.layout = html.Div(
         dcc.Store(id="store-schema-pending", data=False),
         dcc.Store(id="store-kg-fullscreen", data=0),
         dcc.Store(id="store-notify-open", data=False),
+        # 皮肤：当前选择（localStorage 持久化）+ 皮肤元数据（由 config.py 生成）
+        dcc.Store(id="store-skin", storage_type="local", data=SKIN_DEFAULT),
+        dcc.Store(id="store-skin-meta", data={
+            sid: {"label": label, "swatch": swatch, "desc": desc}
+            for sid, label, icon, swatch, desc in SKINS
+        }),
+        html.Span(id="skin-apply-hook", style={"display": "none"}),
         dcc.Interval(id="interval-global", interval=7_200_000, n_intervals=0),
         dcc.Interval(id="interval-badge", interval=600_000, n_intervals=0),
         create_navbar(),
@@ -99,6 +142,7 @@ app.layout = html.Div(
             html.Span(id="status-neo4j", className="status-item", children=[html.Span(className="status-dot dot-ok"), " Neo4j 已连接"]),
             html.Span(id="status-llm", className="status-item", children=[html.Span(className="status-dot dot-ok"), " DeepSeek 已配置"]),
             html.Span(id="status-sync-time", className="status-item"),
+            *_build_skin_switch(),
             html.Span("lyx", className="status-user"),
         ]),
         html.Div(id="notify-toast", style={"display": "none"}, children=[
@@ -169,6 +213,49 @@ def cb_sidebar_toggle(n_clicks, _pathname):
 @app.callback(Output("breadcrumb-bar", "children"), Input("url", "pathname"))
 def cb_breadcrumb(pathname): return _build_breadcrumb(pathname or "/")
 
+# ============================================================
+# 皮肤切换：config 默认值 → 界面选择 → localStorage 持久化 → 客户端即时应用
+#   · 服务端只负责把选择写进 Store，不做重渲染，切换无页面刷新。
+#   · body[data-skin] 决定皮肤变量；dark 额外加 glass-dark 以复用既有深色规则。
+#   · 新增皮肤：config.py 的 SKINS 加一项 + theme.css 里加一个变量覆盖块。
+# ============================================================
+@app.callback(
+    Output("store-skin", "data", allow_duplicate=True),
+    [Input(f"btn-skin-{sid}", "n_clicks") for sid in SKIN_IDS],
+    prevent_initial_call=True,
+)
+def cb_skin_pick(*_clicks):
+    from dash import ctx
+    sid = str(ctx.triggered_id or "").replace("btn-skin-", "")
+    return sid if sid in SKIN_IDS else no_update
+
+
+clientside_callback(
+    """
+    function(skin, meta) {
+        meta = meta || {};
+        var s = (skin && meta[skin]) ? skin : "frost";
+        var b = document.body;
+        Array.prototype.slice.call(b.classList).forEach(function(c) {
+            if (c === "glass-dark" || c.indexOf("skin-") === 0) b.classList.remove(c);
+        });
+        if (s !== "frost") b.classList.add("skin-" + s);
+        if (s === "dark") b.classList.add("glass-dark");
+        b.setAttribute("data-skin", s);
+        document.documentElement.setAttribute("data-skin", s);
+        var label = document.getElementById("skin-current-label");
+        if (label) label.textContent = (meta[s] && meta[s].label) || s;
+        // 状态栏切换器的当前项高亮由 CSS 的 body[data-skin] 规则负责，无需 JS
+        return window.dash_clientside.no_update;
+    }
+    """,
+    Output("skin-apply-hook", "children"),
+    Input("store-skin", "data"),
+    State("store-skin-meta", "data"),
+    prevent_initial_call=False,
+)
+
+
 @app.callback(Output("status-sync-time", "children"), Input("interval-global", "n_intervals"))
 def cb_sync_time(_):
     from datetime import datetime
@@ -213,7 +300,7 @@ def cb_notify_toggle(n_clicks, is_open):
     if is_open: return {"display": "none"}, False
     return (
         {"position": "fixed", "top": "68px", "right": "20px", "zIndex": "2000", "width": "320px", "display": "block",
-         "background": "var(--c-surface)", "border": "1px solid var(--c-border)", "borderRadius": "10px", "padding": "16px", "boxShadow": "0 8px 24px rgba(0,0,0,0.12)"},
+         "background": "var(--c-surface)", "border": "1px solid var(--c-border)", "borderRadius": "10px", "padding": "16px", "boxShadow": "var(--glass-shadow)"},
         True,
     )
 
