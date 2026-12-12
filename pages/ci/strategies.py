@@ -167,7 +167,8 @@ layout = html.Div([
         dbc.Tab(label="工程策略 (Strategies)", tab_id="tab-strategy", children=[
             html.Div(className="filter-bar mt-3", children=[
                 dcc.Input(id="st-search", type="text", debounce=True, value="", placeholder="搜索策略类型或描述…", className="filter-search"),
-                dcc.Dropdown(id="st-type-filter", options=[{"label": "全部类型", "value": ""}] + STRATEGY_TYPE_OPTIONS, value="", clearable=False, style={"width": "200px"}),
+                # ★ 改为 dbc.Select 和 all
+                dbc.Select(id="st-type-filter", options=[{"label": "全部类型", "value": "all"}] + STRATEGY_TYPE_OPTIONS, value="all", style={"width": "200px"}),
                 # 默认隐藏
                 html.Button([html.I(className="bi bi-plus-lg me-1"), "新建策略"], id="btn-st-new", className="btn-primary-custom ms-3", style={"display": "none"}),
                 html.Div(id="st-count-label", style={"marginLeft": "auto", "fontSize": "12px", "color": "var(--c-text-muted)"}),
@@ -259,8 +260,10 @@ def init_st_buttons(_):
     Input("btn-c-save", "n_clicks"),
 )
 def cb_load(_, search, stype, __):
+    # ★ 处理 all
+    stype_query = "" if stype == "all" else stype
     try:
-        s_rows = _fetch_strategies(keyword=search or "", stype=stype or "")
+        s_rows = _fetch_strategies(keyword=search or "", stype=stype_query)
         c_rows = _fetch_constructs()
         return s_rows, f"共 {len(s_rows)} 条策略", c_rows, None
     except Exception as e:

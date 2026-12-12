@@ -82,13 +82,13 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-ph-refresh", className="btn-outline-custom"),
-            # 默认隐藏
             html.Button([html.I(className="bi bi-plus-lg me-1"), "录入噬菌体"], id="btn-ph-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
     html.Div(className="filter-bar", children=[
         dcc.Input(id="ph-search", type="text", debounce=True, value="", placeholder="搜索噬菌体名称或 ID…", className="filter-search"),
-        dcc.Dropdown(id="ph-family-filter", options=[{"label": "全部科", "value": ""}] + FAMILY_OPTIONS, value="", clearable=False, style={"width": "180px"}),
+        # ★ 将全部选项的 value 设为 "all"
+        dbc.Select(id="ph-family-filter", options=[{"label": "全部科", "value": "all"}] + FAMILY_OPTIONS, value="all", style={"width": "180px"}),
         html.Div(id="ph-count-label", style={"marginLeft": "auto", "fontSize": "12px", "color": "var(--c-text-muted)"}),
     ]),
     html.Div(className="surface-card", children=[
@@ -113,8 +113,8 @@ layout = html.Div([
                 dbc.Col(width=12, children=[
                     dbc.Row([dbc.Label("改造状态", width=3), dbc.Col(dbc.Select(id="ph-form-eng-status", options=ENGINEERING_STATUS_OPTIONS, value="designed"), width=9)], className="mb-3"),
                     dbc.Row([dbc.Label("改造方法", width=3), dbc.Col(dbc.Select(id="ph-form-eng-method", options=ENGINEERING_METHOD_OPTIONS, value="homologous_recombination"), width=9)], className="mb-3"),
-                    dbc.Row([dbc.Label("亲本噬菌体", width=3), dbc.Col(dcc.Dropdown(id="ph-form-parent", options=[], placeholder="选择野生型亲本"), width=9)], className="mb-3"),
-                    dbc.Row([dbc.Label("携带酶基因", width=3), dbc.Col(dcc.Dropdown(id="ph-form-enzyme", options=[], placeholder="选择插入的酶基因"), width=9)], className="mb-4"),
+                    dbc.Row([dbc.Label("亲本噬菌体", width=3), dbc.Col(dbc.Select(id="ph-form-parent", options=[], placeholder="选择野生型亲本"), width=9)], className="mb-3"),
+                    dbc.Row([dbc.Label("携带酶基因", width=3), dbc.Col(dbc.Select(id="ph-form-enzyme", options=[], placeholder="选择插入的酶基因"), width=9)], className="mb-4"),
                 ])
             ]),
 
@@ -133,7 +133,6 @@ layout = html.Div([
     )
 ])
 
-# ★ 新增回调：动态显示按钮
 @callback(
     Output("btn-ph-new", "style"),
     Input("url", "pathname")
@@ -151,6 +150,8 @@ def init_ph_btn(_):
     Input("btn-ph-save", "n_clicks"),
 )
 def cb_load(_, search, family, __):
+    # ★ 处理 "all" 值
+    fam_query = "" if family == "all" else family
     try:
         with get_driver().session() as s:
             q = """
@@ -164,7 +165,7 @@ def cb_load(_, search, family, __):
                    e.id AS inserted_gene_id
             ORDER BY p.created_at DESC LIMIT 200
             """
-            rows = [dict(r) for r in s.run(q, kw=search or "", fam=family or "")]
+            rows = [dict(r) for r in s.run(q, kw=search or "", fam=fam_query)]
             
             for r in rows:
                 r["is_engineered_cn"] = "🧬 工程化" if r.get("is_engineered") else "🦠 野生型"
@@ -188,7 +189,11 @@ def cb_offcanvas(new_n, cancel_n):
     if not _has_perm("Phage:write"): 
         return no_update, no_update, no_update
     if ctx.triggered_id == "btn-ph-new":
-        return True, _get_wt_phages(), _get_enzymes()
+        return (
+            True, 
+            [{"label": "请选择野生型亲本", "value": ""}] + _get_wt_phages(), 
+            [{"label": "请选择插入的酶基因", "value": ""}] + _get_enzymes()
+        )
     return False, no_update, no_update
 
 @callback(

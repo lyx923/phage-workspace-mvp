@@ -87,7 +87,8 @@ layout = html.Div([
     ]),
     html.Div(className="filter-bar", children=[
         dcc.Input(id="dr-search", type="text", debounce=True, value="", placeholder="搜索决策摘要…", className="filter-search"),
-        dcc.Dropdown(id="dr-type-filter", options=[{"label": "全部类型", "value": ""}] + DECISION_TYPE_OPTIONS, value="", clearable=False, style={"width": "160px"}),
+        # ★ 替换为 dbc.Select
+        dbc.Select(id="dr-type-filter", options=[{"label": "全部类型", "value": "all"}] + DECISION_TYPE_OPTIONS, value="all", style={"width": "160px"}),
         html.Div(id="dr-count-label", style={"marginLeft": "auto", "fontSize": "12px", "color": "var(--c-text-muted)"}),
     ]),
     html.Div(className="surface-card", children=[
@@ -102,7 +103,8 @@ layout = html.Div([
             html.Div(id="dr-step-1", children=[
                 html.H6("第一步：选择竞争对手生成简报", style={"fontWeight": "600", "marginBottom": "16px"}),
                 dbc.Row([
-                    dbc.Col([dcc.Dropdown(id="dr-form-org", placeholder="请选择要分析的组织", options=_get_org_options())], width=8),
+                    # ★ 替换为 dbc.Select
+                    dbc.Col([dbc.Select(id="dr-form-org", options=[{"label": "请选择要分析的组织", "value": ""}] + _get_org_options(), value="")], width=8),
                     dbc.Col([html.Button([html.I(className="bi bi-search me-1"), "提取情报"], id="btn-dr-analyze", className="btn-primary-custom w-100")], width=4)
                 ], className="mb-4"),
             ]),
@@ -173,8 +175,10 @@ def init_dr_btn(_):
     Input("btn-dr-brief-reject", "n_clicks"),
 )
 def cb_load(_, search, dtype, __, ___, ____, _____):
+    # ★ 处理 all
+    dtype_query = "" if dtype == "all" else dtype
     try:
-        rows = list_decision_records(keyword=search or "", decision_type=dtype or "")
+        rows = list_decision_records(keyword=search or "", decision_type=dtype_query)
         can_write = _has_perm("DecisionRecord:write")
         for r in rows:
             r["type_cn"] = TYPE_MAP.get(r.get("decision_type", ""), r.get("decision_type", ""))

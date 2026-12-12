@@ -84,7 +84,6 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-cc-refresh", className="btn-outline-custom"),
-            # 默认隐藏
             html.Button([html.I(className="bi bi-plus-lg me-1"), "新增病例"],
                         id="btn-cc-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
@@ -92,9 +91,10 @@ layout = html.Div([
     html.Div(className="filter-bar", children=[
         dcc.Input(id="cc-search", type="text", debounce=True, value="",
                   placeholder="搜索病例 ID 或病原物种…", className="filter-search"),
-        dcc.Dropdown(id="cc-outcome-filter",
-                     options=[{"label": "全部结局", "value": ""}] + OUTCOME_OPTIONS,
-                     value="", clearable=False, style={"width": "160px"}),
+        # ★ 下拉框 value 使用 "all"
+        dbc.Select(id="cc-outcome-filter",
+                     options=[{"label": "全部结局", "value": "all"}] + OUTCOME_OPTIONS,
+                     value="all", style={"width": "160px"}),
         html.Div(id="cc-count-label",
                  style={"marginLeft": "auto", "fontSize": "12px",
                         "color": "var(--c-text-muted)"}),
@@ -132,15 +132,14 @@ layout = html.Div([
                                        placeholder="如 痰液"), width=9)],
                     className="mb-3"),
             dbc.Row([dbc.Label("病原 *", width=3),
-                     dbc.Col(dcc.Dropdown(id="cc-form-pathogen",
-                                          placeholder="选择病原物种",
+                     dbc.Col(dbc.Select(id="cc-form-pathogen",
                                           options=_list_pathogen_options(),
-                                          clearable=False), width=9)],
+                                          value="", placeholder="选择病原物种"), width=9)],
                     className="mb-3"),
             dbc.Row([dbc.Label("宿主菌株", width=3),
-                     dbc.Col(dcc.Dropdown(id="cc-form-host",
-                                          placeholder="选择宿主菌株（可选）",
-                                          options=[]), width=9)],
+                     dbc.Col(dbc.Select(id="cc-form-host",
+                                          options=[],
+                                          value="", placeholder="选择宿主菌株（可选）"), width=9)],
                     className="mb-3"),
             dbc.Row([dbc.Label("噬菌体", width=3),
                      dbc.Col(dcc.Dropdown(id="cc-form-phages",
@@ -148,9 +147,9 @@ layout = html.Div([
                                           options=[], multi=True), width=9)],
                     className="mb-3"),
             dbc.Row([dbc.Label("临床结局", width=3),
-                     dbc.Col(dcc.Dropdown(id="cc-form-outcome",
-                                          options=OUTCOME_OPTIONS,
-                                          placeholder="治愈 / 好转 / 未愈"), width=9)],
+                     dbc.Col(dbc.Select(id="cc-form-outcome",
+                                          options=[{"label": "请选择", "value": ""}] + OUTCOME_OPTIONS,
+                                          value=""), width=9)],
                     className="mb-3"),
             dbc.Row([dbc.Label("微生物学结局", width=3),
                      dbc.Col(dbc.Input(id="cc-form-micro",
@@ -193,7 +192,6 @@ layout = html.Div([
     )
 ])
 
-# ★ 新增回调：动态显示按钮
 @callback(
     Output("btn-cc-new", "style"),
     Input("url", "pathname")
@@ -212,15 +210,33 @@ def init_cc_btn(_):
 )
 def cb_load(_, search, outcome, __):
     try:
-        rows = list_clinical_cases(keyword=search or "", outcome=outcome or "")
-        can_write = _has_perm("ClinicalCase:write")
+        # ★ 绕过底层模糊过滤，直接拉取搜索关键字命中的全量数据
+        rows = list_clinical_cases(keyword=search or "", outcome="")
         
+        # ★ 在前端进行精准的枚举归类过滤
+        filtered_rows = []
         for r in rows:
+            raw_out = str(r.get("clinical_outcome") or "unknown").strip().lower()
+            
+            if outcome == "all" or not outcome:
+                filtered_rows.append(r)
+            elif outcome == "cured":
+                if raw_out in ["cured", "clearance"]:
+                    filtered_rows.append(r)
+            elif outcome == "improved":
+                if raw_out in ["improved", "relapsed then cured", "bacteria decreased"]:
+                    filtered_rows.append(r)
+            elif outcome == "unchanged":
+                if raw_out in ["unchanged", "not improved", "persistent", "cyclic clearance/relapse"]:
+                    filtered_rows.append(r)
+
+        can_write = _has_perm("ClinicalCase:write")
+        for r in filtered_rows:
             raw_out = str(r.get("clinical_outcome") or "unknown").strip().lower()
             r["outcome_cn"] = OUTCOME_MAP.get(raw_out, raw_out)
             r["actions"] = "修改" if can_write else "—"
             
-        return rows, f"共 {len(rows)} 条", None
+        return filtered_rows, f"共 {len(filtered_rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}", color="danger", className="mb-3")
 
@@ -243,14 +259,12 @@ def cb_offcanvas(new_n, cancel_n):
 def cb_load_options(_):
     try:
         hosts = list_host_strains()
-        host_opts = [{"label": f"{h['label']} ({h['id']})", "value": h["id"]}
-                     for h in hosts if h.get("id")]
+        host_opts = [{"label": "请选择宿主（可选）", "value": ""}] + [{"label": f"{h['label']} ({h['id']})", "value": h["id"]} for h in hosts if h.get("id")]
     except Exception:
-        host_opts = []
+        host_opts = [{"label": "请选择宿主（可选）", "value": ""}]
     try:
         phages = list_phages()
-        phage_opts = [{"label": f"{p['name']} ({p['id']})", "value": p["id"]}
-                      for p in phages if p.get("id")]
+        phage_opts = [{"label": f"{p['name']} ({p['id']})", "value": p["id"]} for p in phages if p.get("id")]
     except Exception:
         phage_opts = []
     return host_opts, phage_opts

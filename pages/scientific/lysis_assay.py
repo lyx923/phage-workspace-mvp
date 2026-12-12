@@ -146,13 +146,13 @@ layout = html.Div([
     dbc.Offcanvas(
         id="la-offcanvas", title="裂解实验详情", placement="end", is_open=False, style={"width": "600px"},
         children=[dbc.Form([
-            dbc.Row([dbc.Label("噬菌体 *", width=3), dbc.Col(dcc.Dropdown(id="la-form-phage", options=[], placeholder="选择噬菌体"), width=9)], className="mb-3"),
-            dbc.Row([dbc.Label("宿主菌株 *", width=3), dbc.Col(dcc.Dropdown(id="la-form-host", options=[], placeholder="选择宿主"), width=9)], className="mb-3"),
-            dbc.Row([dbc.Label("病原物种 *", width=3), dbc.Col(dcc.Dropdown(id="la-form-pathogen", options=_list_pathogen_options(), placeholder="选择病原"), width=9)], className="mb-3"),
+            dbc.Row([dbc.Label("噬菌体 *", width=3), dbc.Col(dbc.Select(id="la-form-phage", options=[], placeholder="选择噬菌体"), width=9)], className="mb-3"),
+            dbc.Row([dbc.Label("宿主菌株 *", width=3), dbc.Col(dbc.Select(id="la-form-host", options=[], placeholder="选择宿主"), width=9)], className="mb-3"),
+            dbc.Row([dbc.Label("病原物种 *", width=3), dbc.Col(dbc.Select(id="la-form-pathogen", options=_list_pathogen_options(), placeholder="选择病原"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("实验类型", width=3), dbc.Col(dbc.Select(id="la-form-type", options=ASSAY_TYPE_OPTIONS, value="spot"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("结果", width=3), dbc.Col(dbc.Select(id="la-form-result", options=RESULT_OPTIONS, value="Lytic"), width=9)], className="mb-3"),
             
-            dbc.Row([dbc.Label("对照噬菌体", width=3), dbc.Col(dcc.Dropdown(id="la-form-control-phage", options=[], placeholder="选择对照噬菌体 (可选)"), width=9)], className="mb-3"),
+            dbc.Row([dbc.Label("对照噬菌体", width=3), dbc.Col(dbc.Select(id="la-form-control-phage", options=[], placeholder="选择对照噬菌体 (可选)"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("重复次数", width=3), dbc.Col(dbc.Input(id="la-form-replication", type="number", value=3), width=9)], className="mb-3"),
 
             dbc.Row([dbc.Label("EOP 值", width=3), dbc.Col(dbc.Input(id="la-form-eop", type="number", step="0.001"), width=9)], className="mb-3"),
@@ -267,14 +267,12 @@ def cb_load(_, search, __, ___, ____):
 def toggle_la_offcanvas(new_n, cancel_n, cell, data):
     trigger = ctx.triggered_id
     if trigger == "btn-la-cancel":
-        # ★ 修复：总共有 21 个 Output，所以返回 1 + 20 个 no_update
         return [False] + [no_update] * 20
 
-    phages = _get_phage_options()
-    hosts = _get_host_options()
+    phages = [{"label": "请选择噬菌体", "value": ""}] + _get_phage_options()
+    hosts = [{"label": "请选择宿主", "value": ""}] + _get_host_options()
 
     if trigger == "btn-la-new":
-        # ★ 修复：返回 21 个 no_update
         if not _has_perm("LysisAssay:write"): return [no_update] * 21
         return (
             True, "新增裂解实验", phages, phages, hosts, None, 
@@ -324,7 +322,7 @@ def toggle_la_offcanvas(new_n, cancel_n, cell, data):
 )
 def fill_la_form(edit_id, data, cell):
     if not edit_id:
-        return None, None, None, "spot", "Lytic", None, 3, None, "false", "L2", "pending", "", _render_od_curve(None)
+        return "", "", "", "spot", "Lytic", "", 3, None, "false", "L2", "pending", "", _render_od_curve(None)
 
     if cell and data:
         rowIndex = cell.get("rowIndex")
@@ -334,12 +332,12 @@ def fill_la_form(edit_id, data, cell):
             od_str = str(od_data) if od_data else ""
             
             return (
-                row.get("phage_id"),
-                row.get("host_id"),
-                row.get("pathogen_id"),
+                row.get("phage_id") or "",
+                row.get("host_id") or "",
+                row.get("pathogen_id") or "",
                 row.get("assay_type", "spot"),
                 row.get("result", "Lytic"),
-                row.get("control_phage_id"),
+                row.get("control_phage_id") or "",
                 row.get("replication_n", 3),
                 row.get("eop_value"),
                 "true" if row.get("host_mucoid") else "false",
@@ -413,7 +411,7 @@ def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, cont
                 """, aid=edit_id, pid=phage_id, hid=host_id, pathid=pathogen_id,
                      atype=atype, result=result, eop=float(eop) if eop else None,
                      mucoid=is_mucoid, level=evidence, qc=qc, od=od_str,
-                     control_phage=control_phage, replication=int(replication) if replication else 3)
+                     control_phage=control_phage or None, replication=int(replication) if replication else 3)
                 aid = edit_id
                 msg = f"已更新实验 {aid}"
             else:
@@ -436,7 +434,7 @@ def save_la(_, edit_id, phage_id, host_id, pathogen_species, atype, result, cont
                 """, aid=aid, pid=phage_id, hid=host_id, pathid=pathogen_id,
                      atype=atype, result=result, eop=float(eop) if eop else None, 
                      mucoid=is_mucoid, level=evidence, qc=qc, od=od_str,
-                     control_phage=control_phage, replication=int(replication) if replication else 3)
+                     control_phage=control_phage or None, replication=int(replication) if replication else 3)
                 msg = f"已创建实验 {aid}"
 
         audit("CREATE" if not edit_id else "UPDATE", "LysisAssay", aid, reason=f"保存裂解实验: {aid}")

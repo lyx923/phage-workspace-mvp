@@ -89,7 +89,6 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-ba-refresh", className="btn-outline-custom"),
-            # 默认隐藏
             html.Button([html.I(className="bi bi-plus-lg me-1"), "录入实验"], id="btn-ba-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
@@ -109,14 +108,14 @@ layout = html.Div([
         id="ba-offcanvas", title="录入生物膜实验", placement="end", is_open=False, style={"width": "520px"},
         children=[dbc.Form([
             dbc.Row([dbc.Label("处理类型 *", width=4), dbc.Col(dbc.Select(id="ba-form-ctype", options=CONTROL_TYPE_OPTIONS, value="engineered_phage"), width=8)], className="mb-3"),
-            dbc.Row([dbc.Label("宿主菌", width=4), dbc.Col(dcc.Dropdown(id="ba-form-host", options=[]), width=8)], className="mb-3"),
-            dbc.Row([dbc.Label("噬菌体", width=4), dbc.Col(dcc.Dropdown(id="ba-form-phage", options=[]), width=8)], className="mb-3"),
+            dbc.Row([dbc.Label("宿主菌", width=4), dbc.Col(dbc.Select(id="ba-form-host", options=[], placeholder="请选择宿主"), width=8)], className="mb-3"),
+            dbc.Row([dbc.Label("噬菌体", width=4), dbc.Col(dbc.Select(id="ba-form-phage", options=[], placeholder="请选择噬菌体"), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("形成 OD *", width=4), dbc.Col(dbc.Input(id="ba-form-od-form", type="number", step="0.01", value=1.2), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("残留 OD *", width=4), dbc.Col(dbc.Input(id="ba-form-od-res", type="number", step="0.01", value=0.3), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("MOI", width=4), dbc.Col(dbc.Input(id="ba-form-moi", type="number", step="0.1", value=1.0), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("处理时长(h)", width=4), dbc.Col(dbc.Input(id="ba-form-duration", type="number", value=24), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("实验状态", width=4), dbc.Col(dbc.Select(id="ba-form-status", options=STATUS_OPTIONS, value="completed"), width=8)], className="mb-3"),
-            dbc.Row([dbc.Label("所属批次 *", width=4), dbc.Col(dcc.Dropdown(id="ba-form-batch", options=[]), width=8)], className="mb-4"),
+            dbc.Row([dbc.Label("所属批次 *", width=4), dbc.Col(dbc.Select(id="ba-form-batch", options=[], placeholder="请选择批次"), width=8)], className="mb-4"),
             html.Div([
                 html.Button("取消", id="btn-ba-cancel", className="btn-outline-custom me-2"),
                 html.Button([html.I(className="bi bi-check2 me-1"), "保存修改"], id="btn-ba-save", className="btn-primary-custom"),
@@ -139,7 +138,6 @@ layout = html.Div([
     )
 ])
 
-# ★ 新增回调：动态显示按钮
 @callback(
     Output("btn-ba-new", "style"),
     Input("url", "pathname")
@@ -237,9 +235,9 @@ def toggle_ba_offcanvas(new_n, cancel_n, cell, data):
     if not _has_perm("BiofilmAssay:write"):
         return [no_update] * 7
 
-    hosts = _get_hosts()
-    phages = _get_phages()
-    batches = _get_batches()
+    hosts = [{"label": "请选择宿主", "value": ""}] + _get_hosts()
+    phages = [{"label": "请选择噬菌体", "value": ""}] + _get_phages()
+    batches = [{"label": "请选择批次", "value": ""}] + _get_batches()
 
     if trigger == "btn-ba-new":
         return True, "录入生物膜实验", hosts, phages, batches, None, {"display": "none"}
@@ -269,7 +267,7 @@ def toggle_ba_offcanvas(new_n, cancel_n, cell, data):
 )
 def fill_form_data(edit_id, data, cell):
     if not edit_id:
-        return "engineered_phage", None, None, 1.2, 0.3, 1.0, 24, "completed", None
+        return "engineered_phage", "", "", 1.2, 0.3, 1.0, 24, "completed", ""
 
     if cell and data:
         rowIndex = cell.get("rowIndex")
@@ -277,14 +275,14 @@ def fill_form_data(edit_id, data, cell):
             row = data[rowIndex]
             return (
                 row.get("control_type", "engineered_phage"),
-                row.get("host_strain_id"),
-                row.get("phage_id"),
+                row.get("host_strain_id") or "",
+                row.get("phage_id") or "",
                 row.get("biofilm_formation_od"),
                 row.get("biofilm_residual_od"),
                 row.get("moi"),
                 row.get("treatment_duration_h"),
                 row.get("status", "completed"),
-                row.get("batch_id")
+                row.get("batch_id") or ""
             )
     return [no_update] * 9
 
@@ -333,7 +331,7 @@ def save_biofilm(_, edit_id, ctype, host, phage, od_form, od_res, moi, duration,
                     WITH b
                     MATCH (batch:ExperimentBatch {id: $batch_id})
                     CREATE (b)-[:BELONGS_TO_BATCH {recorded_at: datetime()}]->(batch)
-                """, id=edit_id, ctype=ctype, host=host, phage=phage,
+                """, id=edit_id, ctype=ctype, host=host or None, phage=phage or None,
                      od_form=float(od_form) if od_form else 0.0,
                      od_res=float(od_res) if od_res else 0.0,
                      reduction=reduction,
@@ -355,7 +353,7 @@ def save_biofilm(_, edit_id, ctype, host, phage, od_form, od_res, moi, duration,
                         moi: $moi, treatment_duration_h: $duration,
                         status: $estatus, created_at: datetime(), created_by: $creator
                     })-[:BELONGS_TO_BATCH {recorded_at: datetime()}]->(batch)
-                """, id=bf_id, ctype=ctype, host=host, phage=phage,
+                """, id=bf_id, ctype=ctype, host=host or None, phage=phage or None,
                      od_form=float(od_form) if od_form else 0.0,
                      od_res=float(od_res) if od_res else 0.0,
                      reduction=reduction,

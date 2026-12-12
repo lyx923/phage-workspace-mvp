@@ -129,7 +129,6 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-ep-refresh", className="btn-outline-custom"),
-            # 默认隐藏
             html.Button([html.I(className="bi bi-lightning-charge me-1"), "生成证据包"],
                         id="btn-ep-generate", className="btn-primary-custom", style={"display": "none"}),
         ]),
@@ -137,9 +136,10 @@ layout = html.Div([
     html.Div(className="filter-bar", children=[
         dcc.Input(id="ep-search", type="text", debounce=True, value="",
                   placeholder="搜索包 ID…", className="filter-search"),
-        dcc.Dropdown(id="ep-status-filter",
-                     options=[{"label": "全部状态", "value": ""}] + STATUS_OPTIONS,
-                     value="", clearable=False, style={"width": "160px"}),
+        # ★ 改 value="all"
+        dbc.Select(id="ep-status-filter",
+                     options=[{"label": "全部状态", "value": "all"}] + STATUS_OPTIONS,
+                     value="all", style={"width": "160px"}),
         html.Div(id="ep-count-label",
                  style={"marginLeft": "auto", "fontSize": "12px", "color": "var(--c-text-muted)"}),
     ]),
@@ -157,7 +157,7 @@ layout = html.Div([
         id="ep-offcanvas", title="生成证据包", placement="end", is_open=False, style={"width": "500px"},
         children=[dbc.Form([
             html.P("选择病原和感染类型，系统将检索并生成草稿态证据包。", style={"fontSize": "12px", "color": "var(--c-text-muted)", "marginBottom": "16px"}),
-            dbc.Row([dbc.Label("病原 *", width=3), dbc.Col(dcc.Dropdown(id="ep-form-pathogen", placeholder="选择病原物种", options=_list_pathogen_options(), clearable=False), width=9)], className="mb-3"),
+            dbc.Row([dbc.Label("病原 *", width=3), dbc.Col(dbc.Select(id="ep-form-pathogen", options=_list_pathogen_options(), value="", placeholder="选择病原物种"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("感染类型", width=3), dbc.Col(dbc.Input(id="ep-form-infection-type", placeholder="如 Pneumonia"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("耐药机制", width=3), dbc.Col(dbc.Input(id="ep-form-resistance", placeholder="如 Carbapenem-resistant"), width=9)], className="mb-4"),
             html.Div([
@@ -196,7 +196,6 @@ layout = html.Div([
     )
 ])
 
-# ★ 新增回调：动态显示按钮
 @callback(
     Output("btn-ep-generate", "style"),
     Input("url", "pathname")
@@ -213,12 +212,15 @@ def init_ep_btn(_):
     Input("ep-status-filter", "value"),
 )
 def cb_load(_, search, status):
+    # ★ 处理 "all" 值
+    status_query = "" if status == "all" else status
     try:
-        rows = _fetch_packages(keyword=search or "", status=status or "")
+        rows = _fetch_packages(keyword=search or "", status=status_query)
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"查询失败：{e}", color="danger", className="mb-3")
 
+# ... 后面的 callbacks 保持原样
 @callback(
     Output("ep-offcanvas", "is_open"),
     Input("btn-ep-generate", "n_clicks"),

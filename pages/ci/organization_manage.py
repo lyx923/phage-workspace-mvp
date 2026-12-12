@@ -60,16 +60,15 @@ layout = html.Div([
 
     dbc.Card(className="mb-3 org-glass-panel org-search-panel", children=[
         dbc.CardBody([
-            dbc.Row([
-                dbc.Col([
+            # ★ 修复：改用 flex 布局，避免按钮被挤压变形
+            html.Div(style={"display": "flex", "gap": "12px", "alignItems": "center"}, children=[
+                html.Div(style={"flex": "1"}, children=[
                     dbc.InputGroup([
                         dbc.Input(id="org-search-input", placeholder="搜索 ID / 名称 / 别名..."),
-                        dbc.Button("搜索", id="btn-org-search", color="secondary")
+                        dbc.Button("搜索", id="btn-org-search", className="btn-primary-custom")
                     ])
-                ], width=10),
-                dbc.Col([
-                    html.Button("重置", id="btn-org-reset", className="btn-outline-custom w-100")
-                ], width=2)
+                ]),
+                html.Button("重置", id="btn-org-reset", className="btn-outline-custom", style={"flexShrink": "0"})
             ])
         ])
     ]),
@@ -91,7 +90,7 @@ layout = html.Div([
             dbc.Input(id="org-input-name", placeholder="例如：诺安百汇"),
             
             dbc.Label("机构类型", style={"marginTop": "16px"}),
-            dcc.Dropdown(id="org-input-type", options=ORG_TYPE_OPTIONS, value="biotech", clearable=False),
+            dbc.Select(id="org-input-type", options=ORG_TYPE_OPTIONS, value="biotech"),
             
             dbc.Label("总部国家/地区", style={"marginTop": "16px"}),
             dbc.Input(id="org-input-country", placeholder="例如：中国 / USA"),

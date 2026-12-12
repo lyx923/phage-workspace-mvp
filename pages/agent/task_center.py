@@ -148,32 +148,47 @@ layout = html.Div([
 
     dbc.Card(className="mb-3 shadow-sm", children=[
         dbc.CardBody([
-            dbc.Row([
-                dbc.Col([
+            html.Div(style={"display": "flex", "gap": "16px", "alignItems": "flex-end", "flexWrap": "wrap"}, children=[
+                html.Div(style={"flex": "1", "minWidth": "150px"}, children=[
                     dbc.Label("领域", size="sm"),
-                    dcc.Dropdown(id="filter-domain", placeholder="全部领域", clearable=True, options=[
-                        {"label": "科学域", "value": "scientific"},
-                        {"label": "情报域", "value": "intelligence"},
-                    ])
-                ], width=3),
-                dbc.Col([
+                    dbc.Select(
+                        id="filter-domain", 
+                        options=[
+                            {"label": "全部领域", "value": "all"},
+                            {"label": "科学域", "value": "scientific"},
+                            {"label": "情报域", "value": "intelligence"},
+                        ], 
+                        value="all",
+                        style={"outline": "none", "boxShadow": "none"}
+                    )
+                ]),
+                html.Div(style={"flex": "1", "minWidth": "150px"}, children=[
                     dbc.Label("风险", size="sm"),
-                    dcc.Dropdown(id="filter-risk", placeholder="全部风险", clearable=True, options=[
-                        {"label": "R0 只读", "value": "R0"},
-                        {"label": "R1 分析", "value": "R1"},
-                        {"label": "R2 候选", "value": "R2"},
-                        {"label": "R3 正式", "value": "R3"},
-                    ])
-                ], width=3),
-                dbc.Col([
+                    dbc.Select(
+                        id="filter-risk", 
+                        options=[
+                            {"label": "全部风险", "value": "all"},
+                            {"label": "R0 只读", "value": "R0"},
+                            {"label": "R1 分析", "value": "R1"},
+                            {"label": "R2 候选", "value": "R2"},
+                            {"label": "R3 正式", "value": "R3"},
+                        ], 
+                        value="all",
+                        style={"outline": "none", "boxShadow": "none"}
+                    )
+                ]),
+                html.Div(style={"flex": "1.5", "minWidth": "200px"}, children=[
                     dbc.Label("状态", size="sm"),
-                    dcc.Dropdown(id="filter-status", placeholder="全部状态", clearable=True, options=[
-                        {"label": v, "value": k} for k, v in STATUS_MAP.items()
-                    ])
-                ], width=4),
-                dbc.Col([
-                    dbc.Button("应用筛选", id="btn-agent-v2-filter", color="secondary", className="mt-4 w-100")
-                ], width=2)
+                    dbc.Select(
+                        id="filter-status", 
+                        options=[{"label": "全部状态", "value": "all"}] + [{"label": v, "value": k} for k, v in STATUS_MAP.items()], 
+                        value="all",
+                        style={"outline": "none", "boxShadow": "none"}
+                    )
+                ]),
+                html.Div(style={"flex": "0 0 120px"}, children=[
+                    dbc.Button("应用筛选", id="btn-agent-v2-filter", className="btn-primary-custom w-100")
+                ])
             ])
         ])
     ]),
@@ -191,10 +206,10 @@ layout = html.Div([
         placement="end", is_open=False, style={"width": "480px"},
         children=[
             dbc.Label("任务模板 *"),
-            dcc.Dropdown(id="agent-v2-template", options=TASK_TEMPLATE_OPTIONS, value="SCI-S1-BATCH-COMPLETENESS", clearable=False, style={"marginBottom": "16px"}),
+            dbc.Select(id="agent-v2-template", options=TASK_TEMPLATE_OPTIONS, value="SCI-S1-BATCH-COMPLETENESS", style={"marginBottom": "16px"}),
             html.Div(id="agent-v2-s1-fields", children=[
                 dbc.Label("实验批次 ID *"), dbc.Input(id="agent-v2-batch-id", placeholder="可直接输入，或从下方选择"),
-                dcc.Dropdown(id="agent-v2-batch-selector", placeholder="从现有批次中选择...", options=[], clearable=False, style={"marginTop": "8px", "fontSize": "12px"}),
+                dbc.Select(id="agent-v2-batch-selector", options=[{"label": "从现有批次中选择...", "value": ""}], value="", style={"marginTop": "8px", "fontSize": "12px"}),
             ]),
             html.Div(id="agent-v2-s2-fields", style={"display": "none"}, children=[
                 dbc.Label("噬菌体 ID / 名称 *"), dbc.Input(id="agent-v2-s2-phage-id", placeholder="例如 PHAGE-cp-p-ec-23086 或 cp-p-ec-23086"),
@@ -202,7 +217,7 @@ layout = html.Div([
             ]),
             html.Div(id="agent-v2-i1-fields", style={"display": "none"}, children=[
                 dbc.Label("病原体 ID *"), dbc.Input(id="agent-v2-pathogen-id", placeholder="可直接输入，或从下方选择"),
-                dcc.Dropdown(id="agent-v2-pathogen-selector", placeholder="从现有病原体中选择...", options=[], clearable=False, style={"marginTop": "8px", "fontSize": "12px", "marginBottom": "16px"}),
+                dbc.Select(id="agent-v2-pathogen-selector", options=[{"label": "从现有病原体中选择...", "value": ""}], value="", style={"marginTop": "8px", "fontSize": "12px", "marginBottom": "16px"}),
                 html.Div(id="agent-v2-i1-date-wrapper", children=[
                     dbc.Label("开始日期 *"), dbc.Input(id="agent-v2-date-from", type="date"),
                     dbc.Label("结束日期 *", style={"marginTop": "16px"}), dbc.Input(id="agent-v2-date-to", type="date"),
@@ -304,7 +319,7 @@ layout = html.Div([
                         html.H6("🔗 关系变更申请列表", style={"color": "var(--c-primary)", "fontSize": "14px", "fontWeight": "bold"}),
                         html.Div(id="agent-v2-relation-create-box", style={"display": "none"}, children=[
                             dbc.Row([
-                                dbc.Col(dcc.Dropdown(id="agent-v2-rel-program", placeholder="选择未关联项目", style={"fontSize": "12px"}), width=12, className="mb-1"),
+                                dbc.Col(dbc.Select(id="agent-v2-rel-program", options=[{"label": "选择未关联项目", "value": ""}], value="", style={"fontSize": "12px"}), width=12, className="mb-1"),
                                 dbc.Col(dbc.Input(id="agent-v2-rel-pathogen", placeholder="输入目标病原体 ID", style={"fontSize": "12px"}), width=12, className="mb-1"),
                                 dbc.Col(html.Button("发起申请", id="btn-agent-v2-create-rel", className="btn-primary-custom w-100", style={"fontSize": "12px"}), width=12)
                             ])
@@ -351,7 +366,10 @@ def init_task_center_buttons(_):
     prevent_initial_call=True
 )
 def apply_filters(_, domain, risk, status):
-    return _query_task_list(domain_filter=domain, risk_filter=risk, status_filter=status)
+    domain_query = "" if domain == "all" else domain
+    risk_query = "" if risk == "all" else risk
+    status_query = "" if status == "all" else status
+    return _query_task_list(domain_filter=domain_query, risk_filter=risk_query, status_filter=status_query)
 
 @callback(
     Output("agent-v2-create-drawer", "is_open"),
@@ -375,9 +393,9 @@ def load_dropdown_options(_):
         return [], []
     with rt.driver.session() as s:
         batches = list(s.run("MATCH (b:ExperimentBatch) RETURN b.id AS id, b.name AS name LIMIT 100"))
-        batch_opts = [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in batches if r['id']]
+        batch_opts = [{"label": "从现有批次中选择...", "value": ""}] + [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in batches if r['id']]
         pathogens = list(s.run("MATCH (p:Pathogen) RETURN p.pathogen_id AS id, p.name AS name LIMIT 100"))
-        path_opts = [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in pathogens if r['id']]
+        path_opts = [{"label": "从现有病原体中选择...", "value": ""}] + [{"label": f"{r['id']} ({r['name']})" if r.get('name') else r['id'], "value": r['id']} for r in pathogens if r['id']]
     return batch_opts, path_opts
 
 @callback(Output("agent-v2-batch-id", "value"), Input("agent-v2-batch-selector", "value"), prevent_initial_call=True)
@@ -705,14 +723,25 @@ def _render_artifact(a):
 def load_task_detail(task_id, _):
     hidden = {"display": "none"}
     shown = {"display": "inline-block"}
-    empty = ("", "", "", "", "", *([hidden] * 15), "", "", hidden, [], "暂无关系变更申请。", hidden, hidden, hidden)
+    
+    # 修复点：显式指定所有 27 个默认返回值，防止使用 *([hidden]*15) 导致数量错误
     if not task_id:
-        return empty
+        return (
+            "", "", "", "", "", 
+            hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden,
+            hidden, hidden, hidden, hidden, hidden, "", hidden, [], "暂无关系变更申请。", hidden, hidden, hidden
+        )
+
     try:
         rt = get_agent_runtime()
         task = rt.task_repository.get(task_id)
         if task is None:
-            return (dbc.Alert("任务不存在", color="danger"), "", "", "", "", *([hidden] * 15), "", "", hidden, [], "暂无", hidden, hidden, hidden)
+            return (
+                dbc.Alert("任务不存在", color="danger"), "", "", "", "", 
+                hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden,
+                hidden, hidden, hidden, hidden, hidden, "", hidden, [], "暂无", hidden, hidden, hidden
+            )
+            
         plan = rt.plan_repository.get(task.current_plan_id) if task.current_plan_id else None
         artifacts = rt.artifact_repository.list_for_task(task_id)
         status_cn = STATUS_MAP.get(task.status.value, task.status.value)
@@ -840,7 +869,7 @@ def load_task_detail(task_id, _):
                     break
             if program_ids:
                 rel_create_style = shown
-                rel_program_opts = [{"label": p, "value": p} for p in program_ids]
+                rel_program_opts = [{"label": "选择未关联项目", "value": ""}] + [{"label": p, "value": p} for p in program_ids]
 
         with rt.driver.session() as s:
             rows = s.run("""
@@ -898,7 +927,11 @@ def load_task_detail(task_id, _):
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return (dbc.Alert(f"渲染详情失败：{e}", color="danger"), "", "", "", "", *([hidden] * 15), "", "", hidden, [], "加载失败", hidden, hidden, hidden)
+        return (
+            dbc.Alert(f"渲染详情失败：{e}", color="danger"), "", "", "", "", 
+            hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden, hidden,
+            hidden, hidden, hidden, hidden, hidden, "", hidden, [], "加载失败", hidden, hidden, hidden
+        )
 
 
 # ============================================================

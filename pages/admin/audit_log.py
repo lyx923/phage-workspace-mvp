@@ -107,12 +107,13 @@ layout = html.Div([
     html.Div(className="filter-bar", children=[
         dcc.Input(id="al-search", type="text", debounce=True, value="",
                   placeholder="搜索对象 ID 或操作者…", className="filter-search"),
-        dcc.Dropdown(id="al-action-filter",
-                     options=[{"label": "全部动作", "value": ""}] + ACTION_TYPE_OPTIONS,
-                     value="", clearable=False, style={"width": "180px"}),
-        dcc.Dropdown(id="al-object-filter",
-                     options=[{"label": "全部对象", "value": ""}] + OBJECT_TYPE_OPTIONS,
-                     value="", clearable=False, style={"width": "220px"}),
+        # ★ 替换为 dbc.Select
+        dbc.Select(id="al-action-filter",
+                     options=[{"label": "全部动作", "value": "all"}] + ACTION_TYPE_OPTIONS,
+                     value="all", style={"width": "180px"}),
+        dbc.Select(id="al-object-filter",
+                     options=[{"label": "全部对象", "value": "all"}] + OBJECT_TYPE_OPTIONS,
+                     value="all", style={"width": "220px"}),
         html.Div(id="al-count-label",
                  style={"marginLeft": "auto", "fontSize": "12px",
                         "color": "var(--c-text-muted)"}),
@@ -148,9 +149,12 @@ def init_al_btn(_):
     Input("al-object-filter", "value"),
 )
 def cb_load(_, search, action, obj):
+    # ★ 处理 all
+    action_query = "" if action == "all" else action
+    obj_query = "" if obj == "all" else obj
     try:
-        rows = list_audit_events(action_type=action or "",
-                                  object_type=obj or "")
+        rows = list_audit_events(action_type=action_query,
+                                  object_type=obj_query)
         if search:
             kw = search.lower()
             rows = [r for r in rows

@@ -45,7 +45,8 @@ layout = html.Div([
         children=[dbc.Form([
             dbc.Row([dbc.Label("用户名 *", width=3), dbc.Col(dbc.Input(id="um-form-username"), width=9)], className="mb-3"),
             dbc.Row([dbc.Label("姓名 *", width=3), dbc.Col(dbc.Input(id="um-form-name"), width=9)], className="mb-3"),
-            dbc.Row([dbc.Label("分配角色 *", width=3), dbc.Col(dcc.Dropdown(id="um-form-role"), width=9)], className="mb-3"),
+            # ★ 替换为 dbc.Select
+            dbc.Row([dbc.Label("分配角色 *", width=3), dbc.Col(dbc.Select(id="um-form-role"), width=9)], className="mb-3"),
             dbc.Row([
                 dbc.Label("密码", width=3), 
                 dbc.Col(dbc.Input(id="um-form-pwd", type="password", placeholder="新增必填，编辑留空则不修改"), width=9)
@@ -257,8 +258,11 @@ def cb_handle_user_form(edit_clicks, new_n):
     trigger = ctx.triggered_id
     if not trigger: return [no_update] * 10
 
+    # ★ 增加空值占位
+    roles = [{"label": "请选择角色", "value": ""}] + _get_roles()
+
     if trigger == "btn-um-new":
-        return True, "新增用户", _get_roles(), False, None, "", "", None, "", False
+        return True, "新增用户", roles, False, None, "", "", "", "", False
 
     if isinstance(trigger, dict) and trigger["type"] == "btn-edit-user":
         if not any(edit_clicks): return [no_update] * 10
@@ -269,10 +273,10 @@ def cb_handle_user_form(edit_clicks, new_n):
             role_res = s.run("MATCH (u:User {username: $u})-[:HAS_ROLE]->(r:Role) RETURN r.role_key AS rk", u=username).single()
         
         name = res["name"] if res else ""
-        current_role = role_res["rk"] if role_res else None
+        current_role = role_res["rk"] if role_res else ""
         title = "编辑用户与权限"
 
-        return True, title, _get_roles(), True, username, username, name, current_role, "", True
+        return True, title, roles, True, username, username, name, current_role, "", True
 
     return [no_update] * 10
 

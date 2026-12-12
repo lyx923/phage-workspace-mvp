@@ -37,7 +37,6 @@ layout = html.Div([
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"],
                         id="btn-hs-refresh", className="btn-outline-custom"),
-            # ★ 引入权限判断
             html.Button([html.I(className="bi bi-plus-lg me-1"), "录入菌株"],
                         id="btn-hs-new", className="btn-primary-custom", style={"display": "inline-block" if check_permission("HostStrain", "write") else "none"}),
         ]),
@@ -45,9 +44,10 @@ layout = html.Div([
     html.Div(className="filter-bar", children=[
         dcc.Input(id="hs-search", type="text", debounce=True, value="",
                   placeholder="搜索菌株标签…", className="filter-search"),
-        dcc.Dropdown(id="hs-species-filter",
-                     options=[{"label": "全部物种", "value": ""}] + SPECIES_OPTIONS,
-                     value="", clearable=False, style={"width": "240px"}),
+        # ★ 改 value="all"
+        dbc.Select(id="hs-species-filter",
+                     options=[{"label": "全部物种", "value": "all"}] + SPECIES_OPTIONS,
+                     value="all", style={"width": "240px"}),
         html.Div(id="hs-count-label",
                  style={"marginLeft": "auto", "fontSize": "12px",
                         "color": "var(--c-text-muted)"}),
@@ -91,8 +91,10 @@ layout = html.Div([
     Input("hs-species-filter", "value"),
 )
 def cb_load(_, search, species):
+    # ★ 处理 "all" 值
+    species_query = "" if species == "all" else species
     try:
-        rows = list_host_strains(keyword=search or "", species=species or "")
+        rows = list_host_strains(keyword=search or "", species=species_query)
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}",

@@ -133,7 +133,8 @@ layout = html.Div([
     ]),
     html.Div(className="filter-bar", children=[
         dcc.Input(id="ie-search", type="text", debounce=True, value="", placeholder="搜索 ID、标题或组织名…", className="filter-search"),
-        dcc.Dropdown(id="ie-type-filter", options=[{"label": "全部类型", "value": ""}] + EVENT_TYPE_OPTIONS, value="", clearable=False, style={"width": "180px"}),
+        # ★ 替换为 dbc.Select
+        dbc.Select(id="ie-type-filter", options=[{"label": "全部类型", "value": "all"}] + EVENT_TYPE_OPTIONS, value="all", style={"width": "180px"}),
         html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-ie-refresh", className="btn-outline-custom"),
         html.Div(id="ie-count-label", style={"marginLeft": "auto", "fontSize": "12px", "color": "var(--c-text-muted)"}),
     ]),
@@ -254,8 +255,10 @@ def init_event_buttons(_):
     Input("btn-monitor-save", "n_clicks"),
 )
 def cb_load(_, search, etype, __, ___, ____):
+    # ★ 处理 all
+    etype_query = "" if etype == "all" else etype
     try:
-        rows = _fetch_events(keyword=search or "", etype=etype or "")
+        rows = _fetch_events(keyword=search or "", etype=etype_query)
         return rows, f"共 {len(rows)} 条", None
     except Exception as e:
         return [], "加载失败", dbc.Alert(f"Neo4j 连接失败：{e}", color="danger", className="mb-3")

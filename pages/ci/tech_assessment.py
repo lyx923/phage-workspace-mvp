@@ -106,8 +106,9 @@ layout = html.Div([
         children=[
             dbc.Form([
                 html.P("选择技术策略或构建体，系统将提取已审核的构建体、技术主张、技术结果和证据成熟度，生成技术简报。", style={"fontSize": "13px", "marginBottom": "16px"}),
-                dbc.Row([dbc.Label("按策略生成", width=3), dbc.Col(dcc.Dropdown(id="ta-brief-strategy", options=_get_strategies(), placeholder="选择策略"), width=9)], className="mb-3"),
-                dbc.Row([dbc.Label("按构建体生成", width=3), dbc.Col(dcc.Dropdown(id="ta-brief-construct", options=_get_constructs(), placeholder="选择构建体"), width=9)], className="mb-4"),
+                # ★ 替换为 dbc.Select，增加默认空值
+                dbc.Row([dbc.Label("按策略生成", width=3), dbc.Col(dbc.Select(id="ta-brief-strategy", options=[{"label": "选择策略", "value": ""}] + _get_strategies(), value=""), width=9)], className="mb-3"),
+                dbc.Row([dbc.Label("按构建体生成", width=3), dbc.Col(dbc.Select(id="ta-brief-construct", options=[{"label": "选择构建体", "value": ""}] + _get_constructs(), value=""), width=9)], className="mb-4"),
                 html.Button([html.I(className="bi bi-magic me-1"), "立即生成"], id="btn-ta-do-brief", className="btn-primary-custom w-100"),
             ]),
             html.Hr(),

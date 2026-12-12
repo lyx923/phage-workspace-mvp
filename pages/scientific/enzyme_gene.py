@@ -59,7 +59,6 @@ layout = html.Div([
         ]),
         html.Div(className="page-actions", children=[
             html.Button([html.I(className="bi bi-arrow-clockwise me-1"), "刷新"], id="btn-eg-refresh", className="btn-outline-custom"),
-            # 默认隐藏
             html.Button([html.I(className="bi bi-plus-lg me-1"), "录入酶基因"], id="btn-eg-new", className="btn-primary-custom", style={"display": "none"}),
         ]),
     ]),
@@ -88,7 +87,7 @@ layout = html.Div([
             dbc.Row([dbc.Label("纯化方法", width=4), dbc.Col(dbc.Input(id="eg-form-purification"), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("比活性(U/mg)", width=4), dbc.Col(dbc.Input(id="eg-form-activity", type="number", step="0.01"), width=8)], className="mb-3"),
             dbc.Row([dbc.Label("测定日期", width=4), dbc.Col(dbc.Input(id="eg-form-date", type="date"), width=8)], className="mb-3"),
-            dbc.Row([dbc.Label("所属批次 *", width=4), dbc.Col(dcc.Dropdown(id="eg-form-batch", options=[], placeholder="选择批次"), width=8)], className="mb-4"),
+            dbc.Row([dbc.Label("所属批次 *", width=4), dbc.Col(dbc.Select(id="eg-form-batch", options=[], placeholder="选择批次"), width=8)], className="mb-4"),
             html.Div([
                 html.Button("取消", id="btn-eg-cancel", className="btn-outline-custom me-2"),
                 html.Button([html.I(className="bi bi-check2 me-1"), "保存修改"], id="btn-eg-save", className="btn-primary-custom"),
@@ -111,7 +110,6 @@ layout = html.Div([
     )
 ])
 
-# ★ 新增回调：动态显示按钮
 @callback(
     Output("btn-eg-new", "style"),
     Input("url", "pathname")
@@ -149,12 +147,12 @@ def toggle_eg_offcanvas(new_n, cancel_n, cell, data):
     if not _has_perm("EnzymeGene:write"):
         return [no_update] * 15
 
-    latest_batches = _get_batch_options()
+    latest_batches = [{"label": "请选择批次", "value": ""}] + _get_batch_options()
 
     if trigger == "btn-eg-new":
         today_str = datetime.now().strftime("%Y-%m-%d")
         return (True, "录入酶基因", latest_batches, today_str, None, {"display": "none"},
-                "", "", "lyase", "", "", "", "", None, None)
+                "", "", "lyase", "", "", "", "", None, "")
 
     if trigger == "eg-grid" and cell and cell.get("colId") == "actions":
         rowIndex = cell.get("rowIndex")
@@ -168,7 +166,7 @@ def toggle_eg_offcanvas(new_n, cancel_n, cell, data):
                     row.get("name", ""), row.get("gene_symbol", ""), row.get("enzyme_class", "lyase"),
                     row.get("target_polysaccharide", ""), row.get("source_organism", ""),
                     row.get("expression_vector", ""), row.get("purification_method", ""),
-                    row.get("specific_activity"), row.get("batch_id"))
+                    row.get("specific_activity"), row.get("batch_id") or "")
 
     return [no_update] * 15
 

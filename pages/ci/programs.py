@@ -90,12 +90,13 @@ layout = html.Div([
     html.Div(className="filter-bar", children=[
         dcc.Input(id="dp-search", type="text", debounce=True, value="",
                   placeholder="搜索项目名或组织名…", className="filter-search"),
-        dcc.Dropdown(id="dp-stage-filter",
-                     options=[{"label": "全部阶段", "value": ""}] + STAGE_OPTIONS,
-                     value="", clearable=False, style={"width": "160px"}),
-        dcc.Dropdown(id="dp-status-filter",
-                     options=[{"label": "全部状态", "value": ""}] + STATUS_OPTIONS,
-                     value="", clearable=False, style={"width": "140px"}),
+        # ★ 替换为 dbc.Select
+        dbc.Select(id="dp-stage-filter",
+                     options=[{"label": "全部阶段", "value": "all"}] + STAGE_OPTIONS,
+                     value="all", style={"width": "160px"}),
+        dbc.Select(id="dp-status-filter",
+                     options=[{"label": "全部状态", "value": "all"}] + STATUS_OPTIONS,
+                     value="all", style={"width": "140px"}),
         html.Div(id="dp-count-label",
                  style={"marginLeft": "auto", "fontSize": "12px",
                         "color": "var(--c-text-muted)"}),
@@ -177,8 +178,11 @@ def init_dp_btn(_):
     Input("btn-dp-status-save", "n_clicks"),
 )
 def cb_load(_, search, stage, status, __):
+    # ★ 处理 all
+    stage_query = "" if stage == "all" else stage
+    status_query = "" if status == "all" else status
     try:
-        rows = list_programs(keyword=search or "", stage=stage or "", status=status or "")
+        rows = list_programs(keyword=search or "", stage=stage_query, status=status_query)
         can_write = _has_perm("DevelopmentProgram:write")
         for r in rows:
             if isinstance(r.get("pathogens"), list):

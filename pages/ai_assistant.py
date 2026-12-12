@@ -35,7 +35,7 @@ QUICK_PROMPTS = [
 
 layout = html.Div(
     id="ai-assistant-page",
-    style={"display": "flex", "flexDirection": "column", "height": "calc(100vh - 180px)", "minHeight": "450px", "width": "100%", "overflow": "hidden", "boxSizing": "border-box"},
+    style={"display": "flex", "flexDirection": "column", "height": "calc(100vh - 185px)", "minHeight": "450px", "width": "100%", "overflow": "hidden", "boxSizing": "border-box"},
     children=[
         html.Div(className="page-header", style={"marginBottom": "20px", "flexShrink": 0}, children=[
             html.Div([html.Div("AI 助手", className="page-title"), html.Div("自然语言入口 · 智能问答 · 任务生成", className="page-subtitle")]),
